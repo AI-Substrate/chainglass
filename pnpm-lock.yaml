@@ -112,21 +112,9 @@ importers:
 
   apps/cli:
     dependencies:
-      '@chainglass/mcp-server':
-        specifier: workspace:*
-        version: link:../../packages/mcp-server
-      '@chainglass/positional-graph':
-        specifier: workspace:*
-        version: link:../../packages/positional-graph
       '@chainglass/shared':
         specifier: workspace:*
         version: link:../../packages/shared
-      '@chainglass/web':
-        specifier: workspace:*
-        version: link:../web
-      chalk:
-        specifier: ^5.6.2
-        version: 5.6.2
       commander:
         specifier: ^13.1.0
         version: 13.1.0
