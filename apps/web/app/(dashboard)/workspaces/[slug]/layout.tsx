@@ -41,6 +41,8 @@ const WORKSPACE_SSE_CHANNELS = [
   // Plan 089 Phase 2: the pij observatory. Load-bearing — `useChannelEvents('pij', …)` receives
   // nothing at all unless the channel is subscribed here, and the failure is silent.
   'pij',
+  // Global server-side clips list (terminal header popover).
+  'clips',
 ] as const;
 
 interface LayoutProps {
@@ -99,18 +101,18 @@ export default async function WorkspaceLayout({ children, params }: LayoutProps)
       />
       <PijRailToggleListener workspaceSlug={slug} />
       <WorkspaceAttentionWrapper>
-        <TerminalOverlayWrapper
-          defaultSessionName={sessionNameFromWorktreePath(defaultWorktreePath) || defaultBranch}
-          defaultCwd={defaultWorktreePath}
-        >
-          <MultiplexedSSEProvider channels={[...WORKSPACE_SSE_CHANNELS]}>
+        <MultiplexedSSEProvider channels={[...WORKSPACE_SSE_CHANNELS]}>
+          <TerminalOverlayWrapper
+            defaultSessionName={sessionNameFromWorktreePath(defaultWorktreePath) || defaultBranch}
+            defaultCwd={defaultWorktreePath}
+          >
             <NotesOverlayWrapper defaultWorktreePath={defaultWorktreePath}>
               <PRViewOverlayWrapper defaultWorktreePath={defaultWorktreePath}>
                 {children}
               </PRViewOverlayWrapper>
             </NotesOverlayWrapper>
-          </MultiplexedSSEProvider>
-        </TerminalOverlayWrapper>
+          </TerminalOverlayWrapper>
+        </MultiplexedSSEProvider>
       </WorkspaceAttentionWrapper>
     </WorkspaceProvider>
   );

@@ -88,6 +88,15 @@ export function useMultiplexedSSE(): MultiplexedSSEContextValue {
   return ctx;
 }
 
+/**
+ * Optional variant of `useMultiplexedSSE` that returns `null` when rendered
+ * outside a `MultiplexedSSEProvider` (e.g. isolated component tests or surfaces
+ * without workspace SSE).
+ */
+export function useOptionalMultiplexedSSE(): MultiplexedSSEContextValue | null {
+  return useContext(MultiplexedSSEContext);
+}
+
 interface MultiplexedSSEProviderProps {
   /** Channels to subscribe to */
   channels: string[];
