@@ -7,7 +7,11 @@
  * Plan 072: SSE Multiplexing — Phase 2
  */
 
-export { MultiplexedSSEProvider, useMultiplexedSSE } from './multiplexed-sse-provider';
+export {
+  MultiplexedSSEProvider,
+  useMultiplexedSSE,
+  useOptionalMultiplexedSSE,
+} from './multiplexed-sse-provider';
 export { useChannelEvents } from './use-channel-events';
 export { useChannelCallback } from './use-channel-callback';
 export type {

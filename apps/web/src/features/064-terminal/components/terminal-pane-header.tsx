@@ -69,6 +69,7 @@ import { recencyHeat, useWindowRecency } from '../lib/window-recency';
 import type { ConnectionStatus } from '../types';
 import { ConnectionStatusBadge } from './connection-status-badge';
 import { ContextFillBar } from './context-fill-bar';
+import { TerminalClipsPopover } from './terminal-clips-popover';
 import { TerminalPromptDrawer } from './terminal-prompt-drawer';
 import { useTerminalSingleton } from './terminal-singleton-provider';
 import { TerminalThemeSelect } from './terminal-theme-select';
@@ -698,6 +699,7 @@ export function TerminalPaneHeader({
           >
             <ClipboardCopy className="h-3.5 w-3.5" />
           </button>
+          <TerminalClipsPopover />
           <button
             type="button"
             onClick={() => setRenameDialogOpen(true)}
