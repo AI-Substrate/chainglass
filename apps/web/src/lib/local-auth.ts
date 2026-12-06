@@ -31,7 +31,11 @@ import {
   readBootstrapCookie,
   verifyCookieValue,
 } from '@chainglass/shared/auth-bootstrap-code';
-import { currentServerPort, readServerInfo } from '@chainglass/shared/event-popper';
+import {
+  currentServerPort,
+  readServerInfo,
+  readUserServerInfo,
+} from '@chainglass/shared/event-popper';
 import type { NextRequest } from 'next/server';
 
 import { getBootstrapCodeAndKey } from './bootstrap-code';
@@ -52,6 +56,49 @@ export type LocalAuthResult =
       reason: 'not-localhost' | 'no-credential' | 'bad-credential' | 'bootstrap-unavailable';
     };
 
+/**
+ * Constant-time validation of an `X-Local-Token` header value against this server's
+ * discovery records: cwd-level, workspace-root-level, and user-level (`~/.chainglass/servers/`).
+ *
+ * Shared by `proxy.ts`, `requireLocalAuth`, and `_resolve-worktree.ts` so proxy and
+ * route-layer token checks never drift. Callers enforcing locality must still check
+ * `isLocalhostRequest(req)` before calling this helper.
+ */
+export function validateLocalToken(tokenHeader: string | null | undefined): boolean {
+  if (!tokenHeader || tokenHeader.length === 0) {
+    return false;
+  }
+
+  const port = currentServerPort();
+  const cwd = process.cwd();
+  let workspaceRoot: string | undefined;
+  try {
+    workspaceRoot = findWorkspaceRoot(cwd);
+  } catch {
+    workspaceRoot = undefined;
+  }
+
+  const candidates = [
+    readServerInfo(cwd, port)?.localToken,
+    workspaceRoot !== undefined && workspaceRoot !== cwd
+      ? readServerInfo(workspaceRoot, port)?.localToken
+      : undefined,
+    readUserServerInfo(port)?.localToken,
+  ];
+
+  const tokenBuf = Buffer.from(tokenHeader, 'utf-8');
+  for (const expected of candidates) {
+    if (typeof expected !== 'string' || expected.length === 0) {
+      continue;
+    }
+    const expectedBuf = Buffer.from(expected, 'utf-8');
+    if (tokenBuf.length === expectedBuf.length && timingSafeEqual(tokenBuf, expectedBuf)) {
+      return true;
+    }
+  }
+
+  return false;
+}
 /**
  * Composite localhost + bootstrap-credential check.
  *
@@ -98,20 +145,7 @@ export async function requireLocalAuth(req: NextRequest): Promise<LocalAuthResul
 
   const tokenHeader = req.headers.get('x-local-token');
   if (tokenHeader !== null && tokenHeader.length > 0) {
-    const info = readServerInfo(findWorkspaceRoot(process.cwd()), currentServerPort());
-    const expected = info?.localToken;
-    if (typeof expected !== 'string' || expected.length === 0) {
-      // No entry for this server, or one without localToken — can't verify.
-      return { ok: false, reason: 'bad-credential' };
-    }
-    // Length pre-check (Completeness fix #1): timingSafeEqual throws RangeError
-    // on length mismatch; reject short attacker probes cleanly.
-    if (tokenHeader.length !== expected.length) {
-      return { ok: false, reason: 'bad-credential' };
-    }
-    const a = Buffer.from(tokenHeader, 'utf-8');
-    const b = Buffer.from(expected, 'utf-8');
-    if (timingSafeEqual(a, b)) {
+    if (validateLocalToken(tokenHeader)) {
       return { ok: true, via: 'local-token' };
     }
     return { ok: false, reason: 'bad-credential' };

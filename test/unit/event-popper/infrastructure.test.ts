@@ -1,12 +1,17 @@
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  discoverAnyServerInfo,
   discoverServerInfo,
+  discoverUserServerInfo,
   listServerInfo,
   readServerInfo,
+  readUserServerInfo,
   removeServerInfo,
+  removeUserServerInfo,
   writeServerInfo,
+  writeUserServerInfo,
 } from '@chainglass/shared/event-popper';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { removeTmpDir } from '../../helpers/tmpdir';
@@ -149,5 +154,98 @@ describe('readServerInfo recycled PID', () => {
     if (process.platform === 'darwin' || process.platform === 'linux') {
       expect(result).toBeNull();
     }
+  });
+});
+
+// ─── User-Level Discovery Tests (temp HOME only) ────────────────
+
+describe('user-level port-discovery (~/.chainglass/servers)', () => {
+  let fakeHome: string;
+  let repoDir: string;
+  const originalHome = process.env.HOME;
+  const originalRequestedPort = process.env.CG_SERVER_PORT;
+
+  function entry(port: number, mode: 'dev' | 'prod', pid = process.pid) {
+    return { port, pid, startedAt: new Date().toISOString(), mode, localToken: `utok-${port}` };
+  }
+
+  beforeEach(() => {
+    const suffix = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    fakeHome = join(tmpdir(), `cg-user-home-${suffix}`);
+    repoDir = join(tmpdir(), `cg-repo-dir-${suffix}`);
+    mkdirSync(fakeHome, { recursive: true });
+    mkdirSync(repoDir, { recursive: true });
+    process.env.HOME = fakeHome;
+    // biome-ignore lint/performance/noDelete: assigning undefined leaves string "undefined"
+    delete process.env.CG_SERVER_PORT;
+  });
+
+  afterEach(() => {
+    if (originalHome === undefined) {
+      // biome-ignore lint/performance/noDelete: restore unset state
+      delete process.env.HOME;
+    } else {
+      process.env.HOME = originalHome;
+    }
+    if (originalRequestedPort === undefined) {
+      // biome-ignore lint/performance/noDelete: restore unset state
+      delete process.env.CG_SERVER_PORT;
+    } else {
+      process.env.CG_SERVER_PORT = originalRequestedPort;
+    }
+    removeTmpDir(fakeHome);
+    removeTmpDir(repoDir);
+  });
+
+  it('writes user-level server info with 0700 dir and 0600 file permissions', () => {
+    const info = entry(3000, 'prod');
+    writeUserServerInfo(info);
+
+    const dirPath = join(fakeHome, '.chainglass', 'servers');
+    const filePath = join(dirPath, '3000.json');
+    expect(readUserServerInfo(3000)).toEqual(info);
+
+    if (process.platform !== 'win32') {
+      expect(statSync(dirPath).mode & 0o777).toBe(0o700);
+      expect(statSync(filePath).mode & 0o777).toBe(0o600);
+    }
+  });
+
+  it('ignores user-level records whose PID is dead', () => {
+    writeUserServerInfo(entry(3000, 'prod', 999999999));
+    expect(readUserServerInfo(3000)).toBeNull();
+    expect(discoverUserServerInfo()).toBeNull();
+  });
+
+  it('CG_SERVER_PORT picks among several live user-level servers', () => {
+    writeUserServerInfo(entry(3000, 'prod'));
+    writeUserServerInfo(entry(3010, 'dev'));
+    expect(discoverUserServerInfo()?.port).toBe(3000);
+    process.env.CG_SERVER_PORT = '3010';
+    expect(discoverUserServerInfo()?.localToken).toBe('utok-3010');
+  });
+
+  it('discoverAnyServerInfo prefers repo-level then falls back to user-level', () => {
+    writeUserServerInfo(entry(3010, 'dev'));
+    expect(discoverAnyServerInfo(repoDir)?.localToken).toBe('utok-3010');
+
+    writeServerInfo(repoDir, {
+      port: 3000,
+      pid: process.pid,
+      startedAt: new Date().toISOString(),
+      mode: 'prod',
+      localToken: 'repo-tok-3000',
+    });
+    expect(discoverAnyServerInfo(repoDir)?.localToken).toBe('repo-tok-3000');
+  });
+
+  it('removeUserServerInfo removes only if PID still owns the record', () => {
+    writeUserServerInfo(entry(3000, 'prod', process.ppid));
+    removeUserServerInfo(3000, process.pid);
+    expect(readUserServerInfo(3000)?.pid).toBe(process.ppid);
+
+    writeUserServerInfo(entry(3000, 'prod', process.pid));
+    removeUserServerInfo(3000, process.pid);
+    expect(existsSync(join(fakeHome, '.chainglass', 'servers', '3000.json'))).toBe(false);
   });
 });

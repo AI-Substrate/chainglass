@@ -8,14 +8,22 @@
 
 export {
   currentServerPort,
+  discoverAnyServerInfo,
   discoverServerInfo,
+  discoverUserServerInfo,
   listServerInfo,
+  listUserServerInfo,
   readServerInfo,
+  readUserServerInfo,
   removeServerInfo,
+  removeUserServerInfo,
   requestedServerPort,
+  resolveUserHomeDir,
   ServerInfoSchema,
   ServerModeSchema,
+  userServersDir,
   writeServerInfo,
+  writeUserServerInfo,
   type ServerInfo,
   type ServerMode,
 } from './port-discovery.js';

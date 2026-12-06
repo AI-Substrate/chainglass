@@ -130,9 +130,13 @@ export async function register() {
     ) {
       globalForEventPopper.__eventPopperServerInfoWritten = true;
 
-      const { writeServerInfo, removeServerInfo, currentServerPort } = await import(
-        '@chainglass/shared/event-popper'
-      );
+      const {
+        writeServerInfo,
+        writeUserServerInfo,
+        removeServerInfo,
+        removeUserServerInfo,
+        currentServerPort,
+      } = await import('@chainglass/shared/event-popper');
       const { findWorkspaceRoot } = await import('@chainglass/shared/auth-bootstrap-code');
       const { randomUUID } = await import('node:crypto');
       // Plan 084 Phase 5 F002 fix — write at workspace root (paired with
@@ -148,19 +152,30 @@ export async function register() {
       const port = currentServerPort();
       const mode = process.env.NODE_ENV === 'production' ? 'prod' : 'dev';
 
-      writeServerInfo(worktreePath, {
+      const serverInfo = {
         port,
         pid: process.pid,
         startedAt: new Date().toISOString(),
         mode,
         localToken: randomUUID(),
-      });
+      };
+
+      writeServerInfo(worktreePath, serverInfo);
+      try {
+        writeUserServerInfo(serverInfo);
+      } catch (err) {
+        console.warn(
+          '[event-popper] failed to write user-level server discovery file:',
+          err instanceof Error ? err.message : String(err)
+        );
+      }
       console.log(
         `[event-popper] servers/${port}.json written (mode: ${mode}, pid: ${process.pid}, localToken: yes)`
       );
 
       const cleanup = () => {
         removeServerInfo(worktreePath, port, process.pid);
+        removeUserServerInfo(port, process.pid);
         console.log(`[event-popper] servers/${port}.json removed (shutdown)`);
       };
       process.on('SIGTERM', cleanup);

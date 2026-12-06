@@ -1,5 +1,6 @@
 import { execSync } from 'node:child_process';
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -8,6 +9,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
 
@@ -40,12 +42,28 @@ export const ServerInfoSchema = z
 
 export type ServerInfo = z.infer<typeof ServerInfoSchema>;
 
-function serversDir(worktreePath: string): string {
-  return join(worktreePath, '.chainglass', SERVERS_DIRNAME);
+function serversDir(baseDir: string): string {
+  return join(baseDir, '.chainglass', SERVERS_DIRNAME);
 }
 
-function serverInfoPath(worktreePath: string, port: number): string {
-  return join(serversDir(worktreePath), `${port}.json`);
+function serverInfoPath(baseDir: string, port: number): string {
+  return join(serversDir(baseDir), `${port}.json`);
+}
+
+/**
+ * Resolve the user home directory for user-level server discovery (`~/.chainglass/servers/`).
+ * Honours `process.env.HOME` first so tests can isolate via a temporary HOME without touching
+ * the real user's `~/.chainglass`.
+ */
+export function resolveUserHomeDir(): string {
+  const envHome = process.env.HOME;
+  if (envHome && envHome.length > 0) return envHome;
+  return homedir();
+}
+
+/** Directory holding user-level server discovery records (`~/.chainglass/servers`). */
+export function userServersDir(homeDir: string = resolveUserHomeDir()): string {
+  return serversDir(homeDir);
 }
 
 /**
@@ -157,6 +175,16 @@ export function readServerInfo(worktreePath: string, port: number): ServerInfo |
 }
 
 /**
+ * Read the live user-level entry (`~/.chainglass/servers/<port>.json`) for `port`, or null.
+ */
+export function readUserServerInfo(
+  port: number,
+  homeDir: string = resolveUserHomeDir()
+): ServerInfo | null {
+  return readServerInfo(homeDir, port);
+}
+
+/**
  * Every live server registered under `worktreePath`, production first, then by port.
  */
 export function listServerInfo(worktreePath: string): ServerInfo[] {
@@ -180,6 +208,14 @@ export function listServerInfo(worktreePath: string): ServerInfo[] {
 }
 
 /**
+ * Every live server registered in the user-level directory (`~/.chainglass/servers/`),
+ * production first, then by port. Dead / recycled PIDs are ignored.
+ */
+export function listUserServerInfo(homeDir: string = resolveUserHomeDir()): ServerInfo[] {
+  return listServerInfo(homeDir);
+}
+
+/**
  * The port a client asked for via `CG_SERVER_PORT`, or undefined when unset.
  * Throws on a value that is not a port, rather than silently picking another server.
  */
@@ -194,13 +230,36 @@ export function requestedServerPort(): number | undefined {
 }
 
 /**
- * Pick the server a client (CLI, MCP, scripts) should talk to.
+ * Pick the server a client (CLI, scripts) should talk to from a single root.
  * `CG_SERVER_PORT` selects one exactly; otherwise production wins, then the lowest port.
  */
 export function discoverServerInfo(worktreePath: string): ServerInfo | null {
   const port = requestedServerPort();
   if (port !== undefined) return readServerInfo(worktreePath, port);
   return listServerInfo(worktreePath)[0] ?? null;
+}
+
+/**
+ * Pick a live server from the user-level discovery directory (`~/.chainglass/servers/`).
+ * `CG_SERVER_PORT` selects one exactly; otherwise production wins, then the lowest port.
+ */
+export function discoverUserServerInfo(homeDir: string = resolveUserHomeDir()): ServerInfo | null {
+  return discoverServerInfo(homeDir);
+}
+
+/**
+ * Pick a live server across repo-level first (when `worktreePath` is given), then user-level
+ * (`~/.chainglass/servers/`). `CG_SERVER_PORT` picks among live servers; dead PIDs are ignored.
+ */
+export function discoverAnyServerInfo(
+  worktreePath?: string,
+  homeDir: string = resolveUserHomeDir()
+): ServerInfo | null {
+  if (worktreePath) {
+    const repoServer = discoverServerInfo(worktreePath);
+    if (repoServer) return repoServer;
+  }
+  return discoverUserServerInfo(homeDir);
 }
 
 /**
@@ -217,6 +276,27 @@ export function writeServerInfo(worktreePath: string, info: ServerInfo): void {
 }
 
 /**
+ * Write this server's user-level discovery entry (`~/.chainglass/servers/<port>.json`)
+ * with mode 0600 inside a 0700 directory. Atomic temp-file + rename.
+ */
+export function writeUserServerInfo(
+  info: ServerInfo,
+  homeDir: string = resolveUserHomeDir()
+): void {
+  const chainglassDir = join(homeDir, '.chainglass');
+  const dir = serversDir(homeDir);
+  mkdirSync(chainglassDir, { recursive: true, mode: 0o700 });
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  chmodSync(dir, 0o700);
+
+  const filePath = serverInfoPath(homeDir, info.port);
+  const tmpPath = `${filePath}.${info.pid}.tmp`;
+  writeFileSync(tmpPath, JSON.stringify(info, null, 2), { encoding: 'utf-8', mode: 0o600 });
+  chmodSync(tmpPath, 0o600);
+  renameSync(tmpPath, filePath);
+}
+
+/**
  * Remove the entry for `port` on shutdown — only if `pid` still owns it, so a server that is
  * exiting late cannot delete the entry of the server that replaced it on that port.
  */
@@ -228,4 +308,16 @@ export function removeServerInfo(worktreePath: string, port: number, pid: number
   } catch {
     // Ignore — file may already be gone or unreadable
   }
+}
+
+/**
+ * Remove the user-level entry (`~/.chainglass/servers/<port>.json`) on shutdown
+ * only if `pid` still owns it.
+ */
+export function removeUserServerInfo(
+  port: number,
+  pid: number,
+  homeDir: string = resolveUserHomeDir()
+): void {
+  removeServerInfo(homeDir, port, pid);
 }

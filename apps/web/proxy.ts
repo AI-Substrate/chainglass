@@ -1,12 +1,10 @@
-import { timingSafeEqual } from 'node:crypto';
-
-import { findWorkspaceRoot, verifyAssetToken } from '@chainglass/shared/auth-bootstrap-code';
-import { currentServerPort, readServerInfo } from '@chainglass/shared/event-popper';
+import { verifyAssetToken } from '@chainglass/shared/auth-bootstrap-code';
 
 import { auth, isOAuthDisabled } from '@/auth';
 import { isAssetTokenEligiblePath } from '@/lib/asset-token-gate';
 import { getBootstrapCodeAndKey } from '@/lib/bootstrap-code';
 import { evaluateCookieGate, isBypassPath } from '@/lib/cookie-gate';
+import { validateLocalToken } from '@/lib/local-auth';
 import { isLocalhostRequest } from '@/lib/localhost-guard';
 import {
   type NextFetchEvent,
@@ -73,50 +71,16 @@ export async function bootstrapCookieStage(req: NextRequest): Promise<BootstrapS
     }
   }
 
-  // Plan 084 Phase 7 F001 round 4 (minih review): CLI-token short-circuit
-  // with constant-time validation against this server's `.chainglass/servers/<port>.json`.
-  //
-  // Round 2 trusted any non-empty token on localhost — security regression
-  // (proxy is the only gate for dashboard pages that don't call `auth()`).
-  // Round 3 added `timingSafeEqual` against `readServerInfo(...).localToken` but
-  // only checked the workspace-root location, missing the cwd-only legacy
-  // layout that `_resolve-worktree.ts` (`authenticateRequest`) also accepts.
-  // Round 4 mirrors the route-handler's exact fallback chain (cwd first,
-  // then walk-up workspace root) so a token accepted by the route layer is
-  // never bounced by the proxy with 401.
+  // CLI-token short-circuit: delegates to shared `validateLocalToken` (cwd,
+  // workspace root, and `~/.chainglass/servers/<port>.json`, constant-time
+  // compare) so proxy and route-layer auth checks never drift.
   //
   // Wrong/missing token → fall through to the cookie gate. Non-loopback
-  // callers fall through unconditionally — `isLocalhostRequest` is socket-
-  // trusted. Trust model: localhost + matching token = filesystem access
-  // on the same host (Plan 067), which already grants full HTTP.
-  //
-  // FOLLOW-UP: this triplet (`requireLocalAuth`, `authenticateRequest`,
-  // `bootstrapCookieStage`) all read+compare the same token against the same
-  // file. Extract to a shared `validateLocalToken(headerValue)` helper so
-  // proxy / sink-handlers / workflow-REST never drift again.
+  // callers fall through unconditionally — `isLocalhostRequest` is socket-trusted.
   const tokenHeader = req.headers.get('x-local-token');
   if (tokenHeader && tokenHeader.length > 0 && isLocalhostRequest(req)) {
     try {
-      const cwd = process.cwd();
-      let workspaceRoot: string | undefined;
-      try {
-        workspaceRoot = findWorkspaceRoot(cwd);
-      } catch {
-        workspaceRoot = undefined;
-      }
-      const port = currentServerPort();
-      const info =
-        readServerInfo(cwd, port) ??
-        (workspaceRoot !== undefined && workspaceRoot !== cwd
-          ? readServerInfo(workspaceRoot, port)
-          : null);
-      const expected = info?.localToken;
-      if (
-        typeof expected === 'string' &&
-        expected.length > 0 &&
-        expected.length === tokenHeader.length &&
-        timingSafeEqual(Buffer.from(tokenHeader, 'utf-8'), Buffer.from(expected, 'utf-8'))
-      ) {
+      if (validateLocalToken(tokenHeader)) {
         return 'bypass';
       }
     } catch {

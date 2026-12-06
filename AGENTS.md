@@ -11,92 +11,56 @@ Your **primary development loop**. Real workspace, real workflows, fast iteratio
 ```bash
 just dev                        # Start the dev server
 just preflight                  # Check CLI fresh, server running, workspace OK
-just wf-run <slug>              # Start a workflow (fire-and-forget)
-just wf-watch <slug>            # Live-poll status every 2s (auto-stops on terminal state)
-just wf-status <slug>           # One-shot per-node status
-just wf-logs <slug>             # Full execution timeline + diagnostics (primary debug tool)
-just wf-stop <slug>             # Stop a running workflow
-just wf-restart <slug>          # Reset + start fresh
+just cli-build                  # Rebuild apps/cli/dist/cli.cjs
 ```
 
 ### Harness Container — `harness-tools` (`just harness-tools dev`)
 
-A **Docker sandbox** with seeded test data, browser automation, and structured CLI. Use for isolated testing, creating workflows from scratch, and CI-like validation.
+A **Docker sandbox** with seeded test data and browser automation. Use for isolated testing and CI-like validation.
 
 > ⚠️ **Not the new `harness` CLI.** This Docker toolset is **`harness-tools`** (canonical `just harness-tools <cmd>`; `just harness <cmd>` still works as a back-compat alias). The bare **`harness`** command + `.harness/` is the separate AI-Substrate proof-loop harness (boot / backpressure / retro) — see `.harness/engineering-harness.md`.
 
 ```bash
 just harness-tools dev           # Boot container (~2 min cold boot)
 just harness-tools doctor --wait # Wait until healthy
-just wf-run <slug> --container   # Same shortcuts, targeting the container
-just harness-tools-cg wf create test   # Ad-hoc CG CLI inside the container
-just harness-tools seed                # Seed test workspace + worktrees
+just harness-tools seed          # Seed test workspace + worktrees
 ```
 
 ### When to Use Which
 
 | Task | Environment | Why |
 |------|-------------|-----|
-| Edit + run a real workflow | Host | Fast iteration, your actual data |
-| Create workflows from scratch | Container | Seeded test data, controlled environment |
+| Edit + run the web app | Host | Fast iteration, your actual data |
+| Isolated smoke tests | Container | Seeded test data, controlled environment |
 | Verify before committing | Either | Host for quick check, container for isolated proof |
 | Browser automation tests | Container | Playwright + CDP built-in |
-| Debug a failed node | Host | See the error via `just wf-status`, fix in code, `just wf-restart` |
 
 ### Preflight Checks
 
-**Run `just preflight` before any workflow session.** It checks:
+**Run `just preflight` before using the CLI.** It checks:
 - CLI build is fresh (no stale `dist/cli.cjs`)
-- A server is running (live PID in `.chainglass/servers/<port>.json`), and which one the CLI targets
+- A server is running (live PID in `.chainglass/servers/<port>.json` or `~/.chainglass/servers/<port>.json`), and which one `cg clip` targets
 - Workspace directory exists
 
 If checks fail, it prints exactly what to fix. Don't skip this — stale builds cause silent wrong behavior.
 
-### Working on Workflows
+### Sending Clips (`cg clip`)
 
-**The loop**: Edit → Run → Observe → Fix → Repeat
-
-1. **Start**: `just preflight` then `just wf-run <slug>`
-2. **Watch**: `just wf-watch <slug>` in another terminal — live status every 2s, auto-stops on completion/failure
-3. **Or poll**: `just wf-status <slug>` for a one-shot check
-4. **Fix**: Read the error from `wf-status` output, fix the code
-5. **Rebuild if needed**: `pnpm --filter @chainglass/cli build` (or whatever package changed)
-6. **Restart**: `just wf-restart <slug>` — clears progress and starts fresh
-
-The watch log is at `.chainglass/watch.log` — use `tail -f .chainglass/watch.log` in a separate terminal to follow execution.
-
-#### When something fails
-
-**`just wf-logs <slug>` is your primary debugging tool.** It shows the full execution timeline with automatic diagnostics — which nodes ran, what they output, where things failed, and why.
+The CLI exposes a single verb, `cg clip`, which sends a text string to the running chainglass server (`POST /api/clips`). Clips appear live in the browser UI popover above the terminal pane.
 
 ```bash
-just wf-logs jordo-test              # Full timeline + diagnostics
-just wf-logs jordo-test --errors     # Just errors and warnings
-just wf-logs jordo-test --node sample-coder-5c0   # One node's timeline
+# Send text from arguments
+node apps/cli/dist/cli.cjs clip "hello from agent"
+
+# Send text from stdin (omitting args or passing "-")
+echo "multi-line output" | node apps/cli/dist/cli.cjs clip
+cat notes.txt | node apps/cli/dist/cli.cjs clip - --source my-agent
+
+# Print the created Clip object as JSON
+node apps/cli/dist/cli.cjs clip "build passed" --json
 ```
 
-The diagnostics section at the bottom catches common problems automatically:
-- **STUCK_STARTING**: Agent node started but never accepted (check GH_TOKEN, agent adapter)
-- **UNWIRED_INPUT**: Required input not wired to a source node
-- **MISSING_UNIT**: Work unit not found
-- **STALE_LOCK**: Old drive lock from a dead process
-
-### Editing Workflow Structure
-
-Use the `cg` CLI directly for structural changes (adding nodes, lines):
-
-```bash
-# List available work units
-node apps/cli/dist/cli.cjs unit list --json --pretty --workspace-path "$(git rev-parse --show-toplevel)"
-
-# Add a line to a workflow
-node apps/cli/dist/cli.cjs wf line add <slug> --json --workspace-path "$(git rev-parse --show-toplevel)"
-
-# Add a node to a line
-node apps/cli/dist/cli.cjs wf node add <slug> <lineId> <unitSlug> --json --workspace-path "$(git rev-parse --show-toplevel)"
-```
-
-Changes appear in the browser automatically via file watchers.
+Server discovery works from any directory (including outside this repo): the CLI checks repo-level `.chainglass/servers/<port>.json` first, then user-level `~/.chainglass/servers/<port>.json` (written at mode `0600` in a `0700` dir on server boot, cleaned up on shutdown). Set `CG_SERVER_PORT=<port>` to target a specific live server when multiple are running. `--source` defaults to `$PIJ_SEAT_ID` if set, otherwise the current folder name.
 
 ### Browser Verification
 
@@ -240,9 +204,8 @@ This rule exists because deferred errors compound: one ignored `tsc` error today
 
 ### CLI Invocation
 
-- **Never use the global `cg` command** — it may point to a different worktree's build. Always invoke the CLI via the local built artifact: `node apps/cli/dist/cli.cjs <args>`. This applies to scripts, harness commands, and any automated tooling that needs to run `cg` subcommands.
-- **Harness test-data commands** must also use the local CLI path, not `cg` directly. When running inside the Docker container, use `node /app/apps/cli/dist/cli.cjs`.
-
+- **Inside this repo**, invoke the local built artifact: `node apps/cli/dist/cli.cjs clip ...` (rebuild with `just cli-build` after editing `apps/cli/src/`).
+- **From other repos**, `cg clip` (when globally linked via `just install`) discovers the running server via `~/.chainglass/servers/<port>.json` and authenticates over loopback with `X-Local-Token`.
 ### Testing
 
 - **Vitest** for unit/integration tests
@@ -532,25 +495,9 @@ just harness-tools results                   # Read latest test results
 # Seed Data
 just harness-tools seed           # Create test workspace + worktrees
 
-# Workflow Shortcuts (Plan 076 FX001)
-# Default: host dev server. Add --container for harness Docker.
-just wf-run <slug>                                 # Start workflow (fire-and-forget)
-just wf-run <slug> --container                     # Same, targeting container
-just wf-watch <slug>                               # Live-poll every 2s (auto-stops on terminal state)
-just wf-status <slug>                              # One-shot per-node status
-just wf-logs <slug>                                # Full execution timeline + diagnostics
-just wf-logs <slug> --errors                       # Just errors and warnings
-just wf-stop <slug>                                # Stop a running workflow
-just wf-restart <slug>                             # Reset + start fresh
-just wf-reset                                      # Clean + recreate test data (host)
-just wf-reset --container                          # Clean + recreate test data (container)
-just preflight                                     # Check CLI fresh, dev server up, workspace OK
-
-# CG CLI Inside Container (for ad-hoc exploration beyond the shortcuts)
-just harness-tools-cg wf create my-test            # Create workflow inside container
-just harness-tools-cg wf show my-test --detailed   # Per-node status (auto-adds --json)
-just harness-tools-cg unit list                    # List work units inside container
-
+# Host preflight
+just preflight                                     # Check CLI fresh, server up, workspace OK
+just cli-build                                     # Rebuild apps/cli/dist/cli.cjs
 # Agent Runner (minih)
 just agent-list                            # List available agents
 just agent-doctor                          # Validate agent conventions

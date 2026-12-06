@@ -1,11 +1,5 @@
 {
   "mcpServers": {
-    "chainglass": {
-      "type": "stdio",
-      "command": "node",
-      "args": ["./apps/cli/dist/cli.cjs", "mcp", "--stdio"],
-      "env": {}
-    },
     "next-devtools": {
       "type": "stdio",
       "command": "npx",

@@ -5,14 +5,11 @@
  * - Local token auth (DYK #5 — filesystem-based CLI auth)
  */
 
-import { timingSafeEqual } from 'node:crypto';
 import { WORKSPACE_DI_TOKENS } from '@chainglass/shared';
-import { findWorkspaceRoot } from '@chainglass/shared/auth-bootstrap-code';
-import { currentServerPort, readServerInfo } from '@chainglass/shared/event-popper';
 import type { IWorkspaceService } from '@chainglass/workflow';
 
 import { auth } from '@/auth';
-
+import { validateLocalToken } from '@/lib/local-auth';
 import { getContainer } from '../../../../../../../src/lib/bootstrap-singleton';
 
 /** Validate worktreePath against known workspace worktrees. Returns validated path or null. */
@@ -43,33 +40,9 @@ export async function resolveValidatedWorktreePath(
  * RangeError attacker probe (parity with `requireLocalAuth`).
  */
 export async function authenticateRequest(request: Request): Promise<{ authenticated: boolean }> {
-  // Check X-Local-Token header first (CLI path)
-  const localToken = request.headers.get('X-Local-Token');
-  if (localToken) {
-    let workspaceRoot: string | undefined;
-    try {
-      workspaceRoot = findWorkspaceRoot(process.cwd());
-    } catch {
-      workspaceRoot = undefined;
-    }
-    const port = currentServerPort();
-    const serverInfo =
-      readServerInfo(process.cwd(), port) ??
-      (workspaceRoot !== undefined && workspaceRoot !== process.cwd()
-        ? readServerInfo(workspaceRoot, port)
-        : null);
-    const expected = serverInfo?.localToken;
-    if (
-      typeof expected === 'string' &&
-      expected.length > 0 &&
-      localToken.length === expected.length
-    ) {
-      const a = Buffer.from(localToken, 'utf-8');
-      const b = Buffer.from(expected, 'utf-8');
-      if (timingSafeEqual(a, b)) {
-        return { authenticated: true };
-      }
-    }
+  // Check X-Local-Token header first (CLI path — shared helper)
+  if (validateLocalToken(request.headers.get('X-Local-Token'))) {
+    return { authenticated: true };
   }
 
   // Fall back to session auth (browser path)

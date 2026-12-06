@@ -194,8 +194,8 @@ build:
 # Terminal works exactly as in dev. PORT controls both: Next on PORT, sidecar on PORT+1500.
 #
 # Pairing: prod on 3000 for use (`just prod`), dev on another port for changing chainglass
-# (`PORT=3010 just dev`). Both register in .chainglass/servers/<port>.json; the CLI and the
-# wf-* recipes talk to prod unless CG_SERVER_PORT=<port> picks another (`just preflight` lists them).
+# (`PORT=3010 just dev`). Both register in .chainglass/servers/<port>.json (and
+# ~/.chainglass/servers/<port>.json); `cg clip` talks to prod unless CG_SERVER_PORT=<port> picks another (`just preflight` lists them).
 #
 # Prod serves its own copy of the build, apps/web/.next-prod-<port>/, so `just fft` / `just build`
 # rewriting apps/web/.next never breaks a running prod server. A running server on PORT is never
@@ -305,9 +305,8 @@ _promote-prod-build port:
       exit 1
     fi
 
-# Plan 088 (DL-001): flag a stale CLI bundle — dist/cli.cjs older than any apps/cli/src file means
-# `cg remote-view` (and other verbs) may be missing/outdated. Advisory guard; run before a live CLI
-# smoke. Exits non-zero when stale so CI/agents can gate on it; `just cli-build` rebuilds.
+# Flag a stale CLI bundle — dist/cli.cjs older than any apps/cli/src file means
+# `cg clip` may be outdated. Exits non-zero when stale; `just cli-build` rebuilds.
 cli-build-check:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -318,10 +317,9 @@ cli-build-check:
     newer=$(find apps/cli/src -type f -name '*.ts' -newer "$dist" | head -5 || true)
     if [ -n "$newer" ]; then
       echo "❌ $dist is STALE — newer source(s) since last build:"; echo "$newer"
-      echo "→ run \`just cli-build\` so cg ships the current verbs (Plan 088 DL-001)"; exit 1
+      echo "→ run \`just cli-build\` so cg ships the current CLI"; exit 1
     fi
     echo "✓ $dist is up to date with apps/cli/src"
-
 # Rebuild just the CLI bundle (dist/cli.cjs) so `cg` ships the current commands.
 cli-build:
     cd apps/cli && pnpm build
@@ -467,13 +465,6 @@ check-harness-deconflation:
     fi
     echo "✓ harness ⇄ harness-tools de-conflated (Docker toolset fully namespaced)"
 
-# Run cg CLI commands inside the harness container (Plan 076)
-# Auto-adds --json, --workspace-path, and --server-url when --server is present.
-# Example: just harness-cg wf show test-workflow --detailed --server
-alias harness-cg := harness-tools-cg
-harness-tools-cg *ARGS:
-    cd harness && just cg {{ARGS}}
-
 # Verify a page renders cleanly in the harness — Plan 084 FX007 lesson.
 #
 # Catches the class of bug where `tsc --noEmit` + vitest are both happy but
@@ -531,138 +522,6 @@ harness-tools-verify path:
         echo "🔴 harness-verify {{path}} — FAIL"
         exit 1
     fi
-
-# Workflow shortcuts (Plan 076 FX001)
-# Default: host server via local CLI (auto-discovers .chainglass/servers/<port>.json; prod first)
-# Prod and dev both running: CG_SERVER_PORT=3010 just wf-run <slug> targets the dev server
-# Add --container to target the harness Docker container instead
-#
-# Host mode:  just wf-run jordo-test
-# Container:  just wf-run test-workflow --container
-
-wf-run slug *FLAGS:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    if echo "{{FLAGS}}" | grep -q -- '--container'; then
-        just harness-cg wf run {{slug}} --server
-    else
-        REPO_ROOT="$(git rev-parse --show-toplevel)"
-        node "$REPO_ROOT/apps/cli/dist/cli.cjs" wf run {{slug}} \
-          --json --pretty --server \
-          --workspace-path "$REPO_ROOT"
-    fi
-
-wf-status slug *FLAGS:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    if echo "{{FLAGS}}" | grep -q -- '--container'; then
-        just harness-cg wf show {{slug}} --detailed --server
-    else
-        REPO_ROOT="$(git rev-parse --show-toplevel)"
-        node "$REPO_ROOT/apps/cli/dist/cli.cjs" wf show {{slug}} \
-          --detailed --json --pretty --server \
-          --workspace-path "$REPO_ROOT"
-    fi
-
-wf-stop slug *FLAGS:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    if echo "{{FLAGS}}" | grep -q -- '--container'; then
-        just harness-cg wf stop {{slug}}
-    else
-        REPO_ROOT="$(git rev-parse --show-toplevel)"
-        node "$REPO_ROOT/apps/cli/dist/cli.cjs" wf stop {{slug}} \
-          --json --pretty \
-          --workspace-path "$REPO_ROOT"
-    fi
-
-wf-restart slug *FLAGS:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    if echo "{{FLAGS}}" | grep -q -- '--container'; then
-        just harness-cg wf restart {{slug}}
-    else
-        REPO_ROOT="$(git rev-parse --show-toplevel)"
-        node "$REPO_ROOT/apps/cli/dist/cli.cjs" wf restart {{slug}} \
-          --json --pretty \
-          --workspace-path "$REPO_ROOT"
-    fi
-
-wf-reset *FLAGS:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    if echo "{{FLAGS}}" | grep -q -- '--container'; then
-        just harness workflow reset
-    else
-        REPO_ROOT="$(git rev-parse --show-toplevel)"
-        echo "Host reset: clearing workflow state..."
-        # Host reset uses the local CLI to delete + recreate
-        node "$REPO_ROOT/apps/cli/dist/cli.cjs" wf reset \
-          --json --pretty \
-          --workspace-path "$REPO_ROOT" 2>&1 || echo "Note: wf reset may not be available on host. Use --container for seeded test data."
-    fi
-
-# Show unified workflow execution log — timeline, diagnostics, per-node detail (FX002)
-# Use: just wf-logs jordo-test
-# Flags: --errors (just problems), --node <id> (one node), --container
-wf-logs slug *FLAGS:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    REPO_ROOT="$(git rev-parse --show-toplevel)"
-    if echo "{{FLAGS}}" | grep -q -- '--container'; then
-        just harness-cg wf logs {{slug}} --server
-    else
-        EXTRA_FLAGS=""
-        if echo "{{FLAGS}}" | grep -q -- '--errors'; then EXTRA_FLAGS="$EXTRA_FLAGS --errors"; fi
-        if echo "{{FLAGS}}" | grep -q -- '--node'; then
-            NODE=$(echo "{{FLAGS}}" | grep -oP '(?<=--node )\S+')
-            EXTRA_FLAGS="$EXTRA_FLAGS --node $NODE"
-        fi
-        node "$REPO_ROOT/apps/cli/dist/cli.cjs" wf logs {{slug}} \
-          --server \
-          --workspace-path "$REPO_ROOT" \
-          $EXTRA_FLAGS
-    fi
-
-# Watch workflow execution live (polls every 2s, appends to stdout + .chainglass/watch.log)
-# Auto-stops on terminal state (completed/failed/stopped). Ctrl+C to stop early.
-# Use: just wf-watch jordo-test
-# Also: tail -f .chainglass/watch.log (in another terminal)
-wf-watch slug *FLAGS:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    REPO_ROOT="$(git rev-parse --show-toplevel)"
-    LOG_FILE="$REPO_ROOT/.chainglass/watch.log"
-    mkdir -p "$(dirname "$LOG_FILE")"
-    echo "Watching {{slug}} (polling every 2s, logging to $LOG_FILE)..."
-    echo "Press Ctrl+C to stop."
-    echo ""
-    echo "─── $(date +%H:%M:%S) ─── Start watching: {{slug}} ───" | tee -a "$LOG_FILE"
-    while true; do
-        TS=$(date +%H:%M:%S)
-        if echo "{{FLAGS}}" | grep -q -- '--container'; then
-            OUTPUT=$(just harness-cg wf show {{slug}} --detailed --server 2>&1) || true
-        else
-            OUTPUT=$(node "$REPO_ROOT/apps/cli/dist/cli.cjs" wf show {{slug}} \
-              --detailed --json --pretty --server \
-              --workspace-path "$REPO_ROOT" 2>&1) || true
-        fi
-        # Extract key fields for summary line
-        STATUS=$(echo "$OUTPUT" | node -e "let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>{try{const j=JSON.parse(d);const e=j.data?.execution||{};console.log(e.status||'unknown')}catch{console.log('error')}})" 2>/dev/null)
-        PROGRESS=$(echo "$OUTPUT" | node -e "let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>{try{const j=JSON.parse(d);const e=j.data?.execution||{};console.log(e.progress||'?')}catch{console.log('?')}})" 2>/dev/null)
-        NODES=$(echo "$OUTPUT" | node -e "let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>{try{const j=JSON.parse(d);const lines=j.data?.lines||[];const nodes=lines.flatMap(l=>l.nodes||[]);nodes.forEach(n=>{const icon=n.status==='complete'?'✅':n.status==='blocked-error'?'❌':n.status==='ready'?'🔵':n.status==='pending'?'⏸':'🔄';console.log('  '+icon+' '+n.id+'  '+n.status+(n.error?'  '+n.error.message:''))});if(!nodes.length)console.log('  (no nodes)')}catch{console.log('  (parse error)')}})" 2>/dev/null)
-        # Print summary
-        SUMMARY="─── $TS ─── {{slug}}: $STATUS ($PROGRESS) ───"
-        echo "$SUMMARY" | tee -a "$LOG_FILE"
-        echo "$NODES" | tee -a "$LOG_FILE"
-        echo "" | tee -a "$LOG_FILE"
-        # Auto-stop on terminal state
-        if [ "$STATUS" = "completed" ] || [ "$STATUS" = "failed" ] || [ "$STATUS" = "stopped" ]; then
-            echo "Workflow reached terminal state: $STATUS" | tee -a "$LOG_FILE"
-            break
-        fi
-        sleep 2
-    done
 
 # Manage test workflow data (Plan 074 Phase 6)
 test-data *ARGS:
@@ -768,8 +627,8 @@ redope:
 session-watch session_id tmux_session pane='0':
     npx tsx scripts/session-watcher.ts {{session_id}} {{tmux_session}} {{pane}}
 
-# Host dev server preflight checks (FX001)
-# Run before workflow operations to catch stale builds, missing server, etc.
+# Host dev server preflight checks
+# Run to verify CLI freshness, running server(s), and workspace directory.
 preflight:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -782,13 +641,13 @@ preflight:
     CLI_DIST="$REPO_ROOT/apps/cli/dist/cli.cjs"
     if [ ! -f "$CLI_DIST" ]; then
         echo "  ✗ CLI not built: $CLI_DIST missing"
-        echo "    Fix: pnpm --filter @chainglass/cli build"
+        echo "    Fix: just cli-build"
         PASS=false
     else
-        NEWEST_SRC=$(find "$REPO_ROOT/apps/cli/src" "$REPO_ROOT/packages/positional-graph/src" "$REPO_ROOT/packages/shared/src" -name '*.ts' -newer "$CLI_DIST" 2>/dev/null | head -1)
+        NEWEST_SRC=$(find "$REPO_ROOT/apps/cli/src" "$REPO_ROOT/packages/shared/src/event-popper" "$REPO_ROOT/packages/shared/src/auth-bootstrap-code" -name '*.ts' -newer "$CLI_DIST" 2>/dev/null | head -1)
         if [ -n "$NEWEST_SRC" ]; then
             echo "  ✗ CLI build stale: $(basename "$NEWEST_SRC") is newer than dist/cli.cjs"
-            echo "    Fix: pnpm --filter @chainglass/cli build"
+            echo "    Fix: just cli-build"
             PASS=false
         else
             echo "  ✓ CLI build fresh"
@@ -796,10 +655,13 @@ preflight:
     fi
 
     # 2. A server is running — listServerInfo: live, non-recycled entries in
-    #    .chainglass/servers/<port>.json, prod first then port (the CLI's own selection order)
+    #    .chainglass/servers/<port>.json (falling back to ~/.chainglass/servers/),
+    #    prod first then port (the CLI's own selection order)
     SERVERS=$(cd "$REPO_ROOT" && FORCE_COLOR=0 node --input-type=module -e '
-      const { listServerInfo } = await import("./packages/shared/dist/event-popper/index.js");
-      for (const s of listServerInfo(process.cwd())) console.log(`${s.mode} ${s.port} ${s.pid}`);' 2>/dev/null || true)
+      const { listServerInfo, listUserServerInfo } = await import("./packages/shared/dist/event-popper/index.js");
+      const repo = listServerInfo(process.cwd());
+      const list = repo.length > 0 ? repo : listUserServerInfo();
+      for (const s of list) console.log(`${s.mode} ${s.port} ${s.pid}`);' 2>/dev/null || true)
     if [ -z "$SERVERS" ]; then
         echo "  ✗ No chainglass server running (no live .chainglass/servers/<port>.json)"
         echo "    Fix: just dev (or just prod)"
@@ -820,7 +682,7 @@ preflight:
         fi
     fi
 
-    # 3. Workspace registered — can the CLI resolve a workspace context?
+    # 3. Workspace directory exists
     if [ -d "$REPO_ROOT/.chainglass" ]; then
         echo "  ✓ Workspace directory exists"
     else
@@ -831,10 +693,10 @@ preflight:
 
     if [ "$PASS" = "true" ]; then
         echo ""
-        echo "All checks passed. Ready to run workflows."
+        echo "All checks passed."
     else
         echo ""
-        echo "Some checks failed. Fix the issues above before running workflows."
+        echo "Some checks failed. Fix the issues above."
         exit 1
     fi
 
