@@ -31,6 +31,7 @@ import { useFileNavigation } from '@/features/041-file-browser/hooks/use-file-na
 import { useFlowspaceSearch } from '@/features/041-file-browser/hooks/use-flowspace-search';
 import { useGitGrepSearch } from '@/features/041-file-browser/hooks/use-git-grep-search';
 import { useLegacyModeCoercion } from '@/features/041-file-browser/hooks/use-legacy-mode-coercion';
+import { useOpenTerminalOnEntry } from '@/features/041-file-browser/hooks/use-open-terminal-on-entry';
 import { usePanelState } from '@/features/041-file-browser/hooks/use-panel-state';
 import { useTreeDirectoryChanges } from '@/features/041-file-browser/hooks/use-tree-directory-changes';
 import { useWorkspaceContext } from '@/features/041-file-browser/hooks/use-workspace-context';
@@ -203,7 +204,9 @@ function BrowserClientInner({
     (path: string) => {
       const next = new URLSearchParams(window.location.search);
       // A path from one worktree may not exist in another: land on the new root.
-      for (const key of ['file', 'dir', 'line', 'anchor', 'view', 'rv']) next.delete(key);
+      for (const key of ['file', 'dir', 'line', 'anchor', 'view', 'rv', 'terminal']) {
+        next.delete(key);
+      }
       next.set('worktree', path);
       if (path === terminalWorktreePath) next.delete('termWorktree');
       else next.set('termWorktree', terminalWorktreePath);
@@ -256,6 +259,16 @@ function BrowserClientInner({
   // below.
   const [splitOn, setSplitOn] = useState(false);
   const overlay = useTerminalOverlay();
+  // One-shot worktree entry flag (?terminal=open): open the Mode A floating terminal
+  // overlay for this worktree and immediately strip the flag via history: 'replace'.
+  const exitSplitForEntry = useCallback(() => setSplitOn(false), []);
+  useOpenTerminalOnEntry(
+    params.terminal,
+    terminalWorktreePath,
+    overlay,
+    setParams,
+    exitSplitForEntry
+  );
 
   // DYK-P3-01: Wrap server prop in state for client-side root refresh
   const [rootEntries, setRootEntries] = useState(initialEntries);

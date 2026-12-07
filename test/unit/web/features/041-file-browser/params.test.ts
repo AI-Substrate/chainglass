@@ -117,4 +117,10 @@ describe('fileBrowserPageParamsCache', () => {
     // rv absent → null
     expect(fileBrowserPageParamsCache.parse({}).rv).toBeNull();
   });
+
+  it('parses terminal="open" one-shot entry flag and defaults absent/invalid to null', () => {
+    expect(fileBrowserPageParamsCache.parse({}).terminal).toBeNull();
+    expect(fileBrowserPageParamsCache.parse({ terminal: 'open' }).terminal).toBe('open');
+    expect(fileBrowserPageParamsCache.parse({ terminal: 'closed' }).terminal).toBeNull();
+  });
 });

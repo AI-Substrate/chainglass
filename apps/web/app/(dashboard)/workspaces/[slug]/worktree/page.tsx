@@ -30,7 +30,9 @@ export default async function WorktreeLandingPage({ params, searchParams }: Page
 
   // Always redirect to browser — worktree landing page is deprecated
   if (worktreePath) {
-    redirect(`/workspaces/${slug}/browser?worktree=${encodeURIComponent(worktreePath)}`);
+    redirect(
+      `/workspaces/${slug}/browser?worktree=${encodeURIComponent(worktreePath)}&terminal=open`
+    );
   }
   redirect(`/workspaces/${slug}`);
 }

@@ -183,7 +183,7 @@ export default async function WorkspaceDetailPage({ params, searchParams }: Page
           <div className="divide-y">
             {sortedWorktrees.map((worktree) => {
               const label = worktree.branch || (worktree.isDetached ? 'detached HEAD' : 'unknown');
-              const landingUrl = `/workspaces/${slug}/browser?worktree=${encodeURIComponent(worktree.path)}`;
+              const landingUrl = `/workspaces/${slug}/browser?worktree=${encodeURIComponent(worktree.path)}&terminal=open`;
               const samplesUrl = `/workspaces/${slug}/samples?worktree=${encodeURIComponent(worktree.path)}`;
               const agentsUrl = `/workspaces/${slug}/agents?worktree=${encodeURIComponent(worktree.path)}`;
               const isStarred = starredWorktrees.has(worktree.path);

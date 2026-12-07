@@ -38,6 +38,12 @@ export const fileBrowserParams = {
    * the Recent Changes Feed; `'remote'` swaps in the Remote View panel (Plan 088, Workshop 001).
    */
   view: parseAsStringLiteral(['recent-feed', 'remote'] as const),
+  /**
+   * One-shot entry flag set by worktree entry links: opens the floating terminal overlay
+   * (Mode A) on arrival and is immediately stripped via `history: 'replace'` so reloads
+   * do not reopen it.
+   */
+  terminal: parseAsStringLiteral(['open'] as const),
 };
 
 /**

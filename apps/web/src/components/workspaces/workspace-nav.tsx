@@ -190,7 +190,10 @@ export function WorkspaceNav() {
           const label = wt.branch || (wt.isDetached ? 'detached' : 'main');
           const isSelected = currentWorktree === wt.path;
           const isStarred = starredSet.has(wt.path);
-          const href = workspaceHref(workspaceSlug, subPath, { worktree: wt.path });
+          const href = workspaceHref(workspaceSlug, subPath, {
+            worktree: wt.path,
+            ...(subPath === '/browser' ? { terminal: 'open' } : {}),
+          });
 
           return (
             <div key={wt.path} className="group/wt flex items-center gap-0.5">

@@ -679,6 +679,7 @@ export async function createNewWorktree(
     // status === 'created'
     const redirectTo = workspaceHref(workspaceSlug, '/browser', {
       worktree: result.worktreePath,
+      terminal: 'open',
     });
 
     revalidatePath('/workspaces');
