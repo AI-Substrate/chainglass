@@ -105,7 +105,7 @@ import {
   renameItem,
   saveFile,
 } from '../../../../actions/file-actions';
-import { saveEditedImage } from '../../../../actions/image-actions';
+import { type SaveEditedImageResult, saveEditedImage } from '../../../../actions/image-actions';
 import { fetchFilesWithNotes } from '../../../../actions/notes-actions';
 
 // Plan recent-changes-feed T003: lazy-load the feed view so its primitives
@@ -1132,14 +1132,22 @@ function BrowserClientInner({
   const handleSaveImage = useCallback(
     async (payloadBase64: string, mode: 'overwrite' | 'edited-copy', expectedMtime?: string) => {
       if (!selectedFile) return { ok: false as const, error: 'not-found' };
-      const result = await saveEditedImage(
-        slug,
-        worktreePath,
-        selectedFile,
-        payloadBase64,
-        mode,
-        expectedMtime
-      );
+      let result: SaveEditedImageResult;
+      try {
+        result = await saveEditedImage(
+          slug,
+          worktreePath,
+          selectedFile,
+          payloadBase64,
+          mode,
+          expectedMtime
+        );
+      } catch (err) {
+        return {
+          ok: false as const,
+          error: err instanceof Error && err.message ? err.message : 'save-failed',
+        };
+      }
       if (result.ok) {
         if (mode === 'edited-copy' && result.savedPath && result.savedPath !== selectedFile) {
           // Save as new → navigate to the freshly-created file using the same

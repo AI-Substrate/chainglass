@@ -29,7 +29,9 @@ import {
 } from '../../src/features/041-file-browser/services/save-image';
 import { getContainer } from '../../src/lib/bootstrap-singleton';
 
-export type SaveEditedImageResult = SaveImageResult | { ok: false; error: 'unsupported-type' };
+export type SaveEditedImageResult =
+  | SaveImageResult
+  | { ok: false; error: 'unsupported-type' | 'unauthorized' };
 
 /**
  * Persist edited image bytes.
@@ -49,8 +51,11 @@ export async function saveEditedImage(
   mode: 'overwrite' | 'edited-copy',
   expectedMtime?: string
 ): Promise<SaveEditedImageResult> {
-  await requireAuth();
-
+  try {
+    await requireAuth();
+  } catch {
+    return { ok: false, error: 'unauthorized' };
+  }
   // Runtime guard: `mode` is only a compile-time union, but this is a public
   // server-action boundary. An invalid value must not fall through as an
   // unconditional overwrite (which would bypass the AC-3 mtime guard).
@@ -65,39 +70,43 @@ export async function saveEditedImage(
     return { ok: false, error: 'unsupported-type' };
   }
 
-  const container = getContainer();
-  const workspaceService = container.resolve<IWorkspaceService>(
-    WORKSPACE_DI_TOKENS.WORKSPACE_SERVICE
-  );
-  const fileSystem = container.resolve<IFileSystem>(SHARED_DI_TOKENS.FILESYSTEM);
-  const pathResolver = container.resolve<IPathResolver>(SHARED_DI_TOKENS.PATH_RESOLVER);
+  try {
+    const container = getContainer();
+    const workspaceService = container.resolve<IWorkspaceService>(
+      WORKSPACE_DI_TOKENS.WORKSPACE_SERVICE
+    );
+    const fileSystem = container.resolve<IFileSystem>(SHARED_DI_TOKENS.FILESYSTEM);
+    const pathResolver = container.resolve<IPathResolver>(SHARED_DI_TOKENS.PATH_RESOLVER);
 
-  // Resolve the trusted root from the slug — do not trust the client path alone.
-  const info = await workspaceService.getInfo(slug);
-  if (!info) {
-    return { ok: false, error: 'security' };
+    // Resolve the trusted root from the slug — do not trust the client path alone.
+    const info = await workspaceService.getInfo(slug);
+    if (!info) {
+      return { ok: false, error: 'security' };
+    }
+    // Fail CLOSED: a write must target a worktree we can verify against the slug.
+    // Never silently fall back to the main root for an unknown/tampered path
+    // (that could mutate the wrong checkout). The main root itself is valid.
+    const knownWorktree = info.worktrees.find((w) => w.path === worktreePath)?.path;
+    const trustedRoot = knownWorktree ?? (worktreePath === info.path ? info.path : null);
+    if (!trustedRoot) {
+      return { ok: false, error: 'security' };
+    }
+
+    // Server owns the destination naming.
+    const targetPath = mode === 'edited-copy' ? deriveEditedFilename(filePath) : filePath;
+
+    const content = Buffer.from(payloadBase64, 'base64');
+
+    return await saveImageService({
+      worktreePath: trustedRoot,
+      filePath: targetPath,
+      content,
+      mode,
+      expectedMtime,
+      fileSystem,
+      pathResolver,
+    });
+  } catch {
+    return { ok: false, error: 'write-failed' };
   }
-  // Fail CLOSED: a write must target a worktree we can verify against the slug.
-  // Never silently fall back to the main root for an unknown/tampered path
-  // (that could mutate the wrong checkout). The main root itself is valid.
-  const knownWorktree = info.worktrees.find((w) => w.path === worktreePath)?.path;
-  const trustedRoot = knownWorktree ?? (worktreePath === info.path ? info.path : null);
-  if (!trustedRoot) {
-    return { ok: false, error: 'security' };
-  }
-
-  // Server owns the destination naming.
-  const targetPath = mode === 'edited-copy' ? deriveEditedFilename(filePath) : filePath;
-
-  const content = Buffer.from(payloadBase64, 'base64');
-
-  return saveImageService({
-    worktreePath: trustedRoot,
-    filePath: targetPath,
-    content,
-    mode,
-    expectedMtime,
-    fileSystem,
-    pathResolver,
-  });
 }

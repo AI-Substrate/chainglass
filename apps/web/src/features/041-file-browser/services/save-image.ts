@@ -49,7 +49,7 @@ export async function saveImageService(options: SaveImageOptions): Promise<SaveI
     if (e instanceof PathSecurityError) {
       return { ok: false, error: 'security' };
     }
-    throw e;
+    return { ok: false, error: 'write-failed' };
   }
 
   // Mtime conflict guard — overwrite mode only, and only when a baseline was

@@ -2,7 +2,7 @@ import type { IFileSystem } from '@chainglass/shared/interfaces';
 import type { IPathResolver } from '@chainglass/shared/interfaces';
 import { PathSecurityError } from '@chainglass/shared/interfaces';
 
-const MAX_UPLOAD_SIZE = 250 * 1024 * 1024; // 250 MB
+export const MAX_UPLOAD_SIZE = 250 * 1024 * 1024; // 250 MB
 
 export interface UploadFileOptions {
   worktreePath: string;
@@ -13,10 +13,18 @@ export interface UploadFileOptions {
   pathResolver: IPathResolver;
 }
 
+export type UploadFileError =
+  | 'too-large'
+  | 'security'
+  | 'write-failed'
+  | 'no-file'
+  | 'unauthorized'
+  | 'read-failed';
+
 export interface UploadFileResult {
   ok: boolean;
   filePath?: string;
-  error?: 'too-large' | 'security' | 'write-failed' | 'no-file';
+  error?: UploadFileError;
 }
 
 const MIME_TO_EXT: Record<string, string> = {
@@ -53,6 +61,10 @@ export async function uploadFileService(options: UploadFileOptions): Promise<Upl
     return { ok: false, error: 'too-large' };
   }
 
+  if (!worktreePath || worktreePath.trim().length === 0) {
+    return { ok: false, error: 'security' };
+  }
+
   // Resolve and validate destination directory
   let destDir: string;
   try {
@@ -61,7 +73,7 @@ export async function uploadFileService(options: UploadFileOptions): Promise<Upl
     if (e instanceof PathSecurityError) {
       return { ok: false, error: 'security' };
     }
-    throw e;
+    return { ok: false, error: 'write-failed' };
   }
 
   // Determine file extension
@@ -71,15 +83,17 @@ export async function uploadFileService(options: UploadFileOptions): Promise<Upl
   const timestamp = generateTimestamp();
   const baseName = `${timestamp}.${ext}`;
 
-  // Ensure scratch/paste/ exists
-  await fileSystem.mkdir(destDir, { recursive: true });
-
-  // Resolve collision
+  // Ensure scratch/paste/ exists and pick a collision-free filename
   let finalName = baseName;
-  let counter = 1;
-  while (await fileSystem.exists(`${destDir}/${finalName}`)) {
-    finalName = `${timestamp}-${counter}.${ext}`;
-    counter++;
+  try {
+    await fileSystem.mkdir(destDir, { recursive: true });
+    let counter = 1;
+    while (await fileSystem.exists(`${destDir}/${finalName}`)) {
+      finalName = `${timestamp}-${counter}.${ext}`;
+      counter++;
+    }
+  } catch {
+    return { ok: false, error: 'write-failed' };
   }
 
   // Resolve full path for security validation
@@ -91,7 +105,7 @@ export async function uploadFileService(options: UploadFileOptions): Promise<Upl
     if (e instanceof PathSecurityError) {
       return { ok: false, error: 'security' };
     }
-    throw e;
+    return { ok: false, error: 'write-failed' };
   }
 
   // Atomic write: tmp → rename

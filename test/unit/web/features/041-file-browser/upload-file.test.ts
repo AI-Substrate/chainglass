@@ -1,6 +1,5 @@
 import {
   type UploadFileOptions,
-  type UploadFileResult,
   uploadFileService,
 } from '@/features/041-file-browser/services/upload-file';
 import { FakeFileSystem } from '@chainglass/shared/fakes';
@@ -138,5 +137,19 @@ describe('uploadFileService', () => {
     );
     expect(result2.ok).toBe(true);
     expect(result2.filePath).toMatch(/\.bin$/);
+  });
+
+  it('should return write-failed instead of throwing when mkdir fails', async () => {
+    fakeFs.simulateError(`${worktreePath}/scratch/paste`, new Error('EACCES: permission denied'));
+
+    const result = await uploadFileService(makeOptions());
+
+    expect(result).toEqual({ ok: false, error: 'write-failed' });
+  });
+
+  it('should return security when worktreePath is empty', async () => {
+    const result = await uploadFileService(makeOptions({ worktreePath: '   ' }));
+
+    expect(result).toEqual({ ok: false, error: 'security' });
   });
 });

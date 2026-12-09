@@ -24,6 +24,12 @@ import {
   readFileAction as readFileService,
   saveFileAction as saveFileService,
 } from '../../src/features/041-file-browser/services/file-actions';
+import {
+  MAX_UPLOAD_SIZE,
+  type UploadFileError,
+  type UploadFileResult,
+  uploadFileService,
+} from '../../src/features/041-file-browser/services/upload-file';
 import { getContainer } from '../../src/lib/bootstrap-singleton';
 import { renderMarkdownToHtml } from '../../src/lib/server/markdown-renderer';
 import { highlightCode } from '../../src/lib/server/shiki-processor';
@@ -94,36 +100,53 @@ export async function fetchChangesSnapshot(
 }
 
 // Upload file to scratch/paste/ — Plan 044
-export type { UploadFileResult } from '../../src/features/041-file-browser/services/upload-file';
+export type { UploadFileError, UploadFileResult };
 
-export async function uploadFile(formData: FormData) {
-  await requireAuth();
-  const { uploadFileService } = await import(
-    '../../src/features/041-file-browser/services/upload-file'
-  );
-
-  const file = formData.get('file') as File | null;
-  const worktreePath = formData.get('worktreePath') as string;
-
-  if (!file || file.size === 0) {
-    return { ok: false as const, error: 'no-file' as const };
+export async function uploadFile(formData: FormData): Promise<UploadFileResult> {
+  try {
+    await requireAuth();
+  } catch {
+    return { ok: false, error: 'unauthorized' };
   }
 
-  const container = getContainer();
-  const fileSystem = container.resolve<IFileSystem>(SHARED_DI_TOKENS.FILESYSTEM);
-  const pathResolver = container.resolve<IPathResolver>(SHARED_DI_TOKENS.PATH_RESOLVER);
+  const rawFile = formData.get('file');
+  const rawWorktreePath = formData.get('worktreePath');
 
-  const arrayBuffer = await file.arrayBuffer();
-  const buffer = Buffer.from(arrayBuffer);
+  if (!(rawFile instanceof Blob) || rawFile.size === 0) {
+    return { ok: false, error: 'no-file' };
+  }
+  if (typeof rawWorktreePath !== 'string' || rawWorktreePath.trim().length === 0) {
+    return { ok: false, error: 'security' };
+  }
+  if (rawFile.size > MAX_UPLOAD_SIZE) {
+    return { ok: false, error: 'too-large' };
+  }
 
-  return uploadFileService({
-    worktreePath,
-    fileName: file.name,
-    mimeType: file.type,
-    content: buffer,
-    fileSystem,
-    pathResolver,
-  });
+  let buffer: Buffer;
+  try {
+    const arrayBuffer = await rawFile.arrayBuffer();
+    buffer = Buffer.from(arrayBuffer);
+  } catch {
+    return { ok: false, error: 'read-failed' };
+  }
+
+  try {
+    const container = getContainer();
+    const fileSystem = container.resolve<IFileSystem>(SHARED_DI_TOKENS.FILESYSTEM);
+    const pathResolver = container.resolve<IPathResolver>(SHARED_DI_TOKENS.PATH_RESOLVER);
+    const fileName = rawFile instanceof File ? rawFile.name : 'upload.bin';
+
+    return await uploadFileService({
+      worktreePath: rawWorktreePath,
+      fileName,
+      mimeType: rawFile.type,
+      content: buffer,
+      fileSystem,
+      pathResolver,
+    });
+  } catch {
+    return { ok: false, error: 'write-failed' };
+  }
 }
 
 // Recent feed items — git log + fs.stat enrichment (Plan recent-changes-feed T012)
