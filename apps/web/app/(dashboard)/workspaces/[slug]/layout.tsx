@@ -43,6 +43,8 @@ const WORKSPACE_SSE_CHANNELS = [
   'pij',
   // Global server-side clips list (terminal header popover).
   'clips',
+  // Workspace scratchpad documents (live refresh on API writes + external edits).
+  'scratchpad',
 ] as const;
 
 interface LayoutProps {

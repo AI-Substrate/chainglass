@@ -11,6 +11,8 @@ import type { Extension } from '@tiptap/core';
 import { Image as TiptapImage } from '@tiptap/extension-image';
 import { Link as TiptapLink } from '@tiptap/extension-link';
 import { Placeholder } from '@tiptap/extension-placeholder';
+import { TaskItem } from '@tiptap/extension-task-item';
+import { TaskList } from '@tiptap/extension-task-list';
 import { StarterKit } from '@tiptap/starter-kit';
 import { Markdown } from 'tiptap-markdown';
 
@@ -90,6 +92,22 @@ export function buildMarkdownExtensions(config?: BuildMarkdownExtensionsConfig):
   const extensions: Extension[] = [
     StarterKit as Extension,
     Markdown.configure({ html: false, transformPastedText: true }) as Extension,
+    TaskList.extend({
+      addAttributes() {
+        return {
+          ...this.parent?.(),
+          tight: {
+            default: true,
+            parseHTML: (element: HTMLElement) =>
+              element.getAttribute('data-tight') === 'true' || !element.querySelector('p'),
+            renderHTML: (attributes: Record<string, unknown>) => ({
+              'data-tight': attributes.tight ? 'true' : null,
+            }),
+          },
+        };
+      },
+    }) as Extension,
+    TaskItem.configure({ nested: true }) as Extension,
     Placeholder.configure({ placeholder }) as Extension,
     TiptapLink.configure({
       openOnClick: false,

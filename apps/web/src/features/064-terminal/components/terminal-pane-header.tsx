@@ -32,10 +32,12 @@ import {
 } from '@/components/ui/dialog';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { SCRATCHPAD_TOGGLE_EVENT } from '@/features/scratchpad/lib/scratchpad-client';
 import {
   ChevronDown,
   ClipboardCopy,
   MessageSquareText,
+  NotebookPen,
   Pencil,
   Plus,
   Scaling,
@@ -700,6 +702,15 @@ export function TerminalPaneHeader({
             <ClipboardCopy className="h-3.5 w-3.5" />
           </button>
           <TerminalClipsPopover />
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new CustomEvent(SCRATCHPAD_TOGGLE_EVENT))}
+            className="rounded-sm p-1 text-muted-foreground hover:text-foreground hover:bg-accent"
+            aria-label="Scratchpad"
+            title="Toggle scratchpad split view"
+          >
+            <NotebookPen className="h-3.5 w-3.5" />
+          </button>
           <button
             type="button"
             onClick={() => setRenameDialogOpen(true)}
