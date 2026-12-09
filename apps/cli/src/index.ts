@@ -11,3 +11,18 @@ export {
   registerClipCommand,
   runClipCommand,
 } from './commands/clip.command.js';
+export {
+  type ScratchAddOptions,
+  type ScratchCommonOptions,
+  type ScratchFormat,
+  type ScratchGetPayload,
+  type ScratchItemPayload,
+  type ScratchRunDeps,
+  detectScratchFormat,
+  registerScratchCommand,
+  runScratchAddCommand,
+  runScratchGetCommand,
+  runScratchListCommand,
+  runScratchPathCommand,
+  runScratchRmCommand,
+} from './commands/scratch.command.js';
