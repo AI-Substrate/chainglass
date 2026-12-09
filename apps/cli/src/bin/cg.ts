@@ -4,16 +4,18 @@
  *
  * Usage:
  *   cg clip [text...] [--source <label>] [--json]
+ *   cg scratch <add|list|get|path|rm> [options]
  *   cg --help
  *   cg --version
  */
 
 import { Command } from 'commander';
-import { type ClipRunDeps, registerClipCommand } from '../commands/clip.command.js';
+import { registerClipCommand } from '../commands/clip.command.js';
+import { type ScratchRunDeps, registerScratchCommand } from '../commands/scratch.command.js';
 
 const VERSION = '0.0.1';
 
-export function createProgram(deps?: ClipRunDeps): Command {
+export function createProgram(deps?: ScratchRunDeps): Command {
   const program = new Command();
 
   program
@@ -22,6 +24,7 @@ export function createProgram(deps?: ClipRunDeps): Command {
     .version(VERSION, '-v, --version', 'Display version number');
 
   registerClipCommand(program, deps);
+  registerScratchCommand(program, deps);
 
   return program;
 }

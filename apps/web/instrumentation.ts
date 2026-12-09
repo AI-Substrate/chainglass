@@ -34,6 +34,10 @@ const globalForPijObservatory = globalThis as typeof globalThis & {
   __pijObservatoryBootstrapped?: boolean;
 };
 
+const globalForScratchpad = globalThis as typeof globalThis & {
+  __scratchpadBootstrapped?: boolean;
+};
+
 export async function register() {
   // CentralWatcherService uses Node.js APIs (chokidar, fs) — skip on Edge runtime.
   // console.log is intentional: this runs at process startup before the DI container
@@ -120,6 +124,34 @@ export async function register() {
       './src/features/027-central-notify-events/start-central-notifications'
     );
     await startCentralNotificationSystem();
+
+    // Scratchpad watcher: watches ~/.chainglass/scratch (outside worktrees) and broadcasts
+    // on SSE channel `scratchpad`. Only in live Node.js server runtime (skip Next build phase).
+    // Dynamic import is required here so Edge runtime bundling never pulls Node fs/watcher APIs.
+    if (
+      !globalForScratchpad.__scratchpadBootstrapped &&
+      process.env.NEXT_PHASE !== 'phase-production-build'
+    ) {
+      globalForScratchpad.__scratchpadBootstrapped = true;
+      try {
+        const { startScratchpadWatcher, stopScratchpadWatcher } = await import(
+          './src/features/scratchpad/server/scratchpad-watcher'
+        );
+        const scratchWatcher = await startScratchpadWatcher();
+        if (scratchWatcher) {
+          const stopScratch = () => {
+            void stopScratchpadWatcher();
+          };
+          process.on('SIGTERM', stopScratch);
+          process.on('SIGINT', stopScratch);
+        } else {
+          globalForScratchpad.__scratchpadBootstrapped = false;
+        }
+      } catch (error) {
+        globalForScratchpad.__scratchpadBootstrapped = false;
+        console.warn('[scratchpad-watcher] bootstrap failed (non-fatal):', error);
+      }
+    }
 
     // Plan 067: Write .chainglass/servers/<port>.json for CLI port discovery (HMR-safe).
     // Keyed by port so a prod server and a dev server can run from the same folder.

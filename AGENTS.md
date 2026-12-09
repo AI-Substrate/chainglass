@@ -46,7 +46,7 @@ If checks fail, it prints exactly what to fix. Don't skip this — stale builds 
 
 ### Sending Clips (`cg clip`)
 
-The CLI exposes a single verb, `cg clip`, which sends a text string to the running chainglass server (`POST /api/clips`). Clips appear live in the browser UI popover above the terminal pane.
+The CLI exposes `cg clip`, which sends a text string to the running chainglass server (`POST /api/clips`). Clips appear live in the browser UI popover above the terminal pane.
 
 ```bash
 # Send text from arguments
@@ -61,6 +61,25 @@ node apps/cli/dist/cli.cjs clip "build passed" --json
 ```
 
 Server discovery works from any directory (including outside this repo): the CLI checks repo-level `.chainglass/servers/<port>.json` first, then user-level `~/.chainglass/servers/<port>.json` (written at mode `0600` in a `0700` dir on server boot, cleaned up on shutdown). Set `CG_SERVER_PORT=<port>` to target a specific live server when multiple are running. `--source` defaults to `$PIJ_SEAT_ID` if set, otherwise the current folder name.
+
+### Scratchpad (`cg scratch`)
+
+Workspace-scoped living documents (markdown or self-contained HTML) stored under `~/.chainglass/scratch/<workspace-slug>/` and shared across all worktrees of a workspace. Agents add an item via `cg scratch add`, then edit the printed file path directly with native file tools — the browser UI updates live via the scratchpad watcher.
+
+```bash
+# Add a markdown (or auto-detected HTML) item; prints "<id>  <absolute path>"
+cg scratch add --title "Release checklist" "- [ ] Run tests\n- [ ] Tag release"
+cat plan.md | cg scratch add --title "Migration plan" --description "Draft steps" -
+cat demo.html | cg scratch add --title "Prototype" --html -
+
+# List, read content, print path for direct editing, or remove
+cg scratch list [--json]
+cg scratch get sp-0001
+cg scratch path sp-0001
+cg scratch rm sp-0001
+```
+
+Workspace slug is resolved automatically from `cwd` via `/api/scratch/resolve` (including linked worktrees); pass `--workspace <slug>` to override. Uses the same server discovery and `X-Local-Token` auth as `cg clip`. Inside this repo, invoke `node apps/cli/dist/cli.cjs scratch ...`.
 
 ### Browser Verification
 
