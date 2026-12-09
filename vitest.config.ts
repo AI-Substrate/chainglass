@@ -55,7 +55,25 @@ export default defineConfig({
     // Exclude standalone E2E scripts (run via npx tsx, not vitest). Each project sets its own
     // `include`: with `extends: true` vitest concatenates arrays, so a root include would put
     // every file in both projects.
-    exclude: ['test/e2e/**', '**/node_modules/**'],
+    exclude: [
+      'test/e2e/**',
+      '**/node_modules/**',
+      // @chainglass/mcp-server and @chainglass/workgraph are unused since the CLI rewrite (e534bada4); packages and tests kept, tests skipped by Jordan's call 2026-12-08.
+      'test/unit/mcp/**',
+      'test/unit/mcp-server/**',
+      'test/unit/workgraph/**',
+      'test/integration/mcp/**',
+      'test/integration/workgraph/**',
+      'test/contracts/workgraph-*.test.ts',
+      'test/contracts/worknode-*.test.ts',
+      // Real fs.watch integration tests: macOS refuses new file watches when the machine runs many
+      // agent processes (EMFILE), so they fail for host reasons, not code. Skipped by Jordan's call
+      // 2026-12-09; re-enable after a reboot to re-check the watchers.
+      'test/integration/workflow/features/060/native-file-watcher.integration.test.ts',
+      'test/integration/workflow/features/023/central-watcher.integration.test.ts',
+      'test/integration/workflow/features/023/rescan-on-workspace-mutation.integration.test.ts',
+      'test/integration/web/recent-feed-live-updates.integration.test.ts',
+    ],
     // Use jsdom for React component tests
     environmentMatchGlobs: [
       ['**/*.test.tsx', 'jsdom'],
