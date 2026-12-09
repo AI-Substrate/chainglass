@@ -75,6 +75,7 @@ import {
   formatScratchRelativeTime,
   isRelativeUrl,
   isScratchpadSSEEvent,
+  normalizeScratchpadSSEEvent,
   resolveScratchImageUrl,
   sortScratchItemsNewestFirst,
 } from '../lib/scratchpad-client';
@@ -121,11 +122,11 @@ function ScratchpadSSESubscriber({
     // Support both flat payloads (`{ type, slug, id, mtime }` broadcast via
     // sseManager.broadcast('scratchpad', ...)) and wrapped `{ data: ... }`.
     if (isScratchpadSSEEvent(msg)) {
-      onEvent(msg);
+      onEvent(normalizeScratchpadSSEEvent(msg));
       return;
     }
     if ('data' in msg && isScratchpadSSEEvent(msg.data)) {
-      onEvent(msg.data);
+      onEvent(normalizeScratchpadSSEEvent(msg.data));
     }
   });
   return null;

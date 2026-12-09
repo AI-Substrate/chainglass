@@ -63,8 +63,23 @@ export function isScratchpadSSEEvent(data: unknown): data is ScratchpadSSEEvent 
       candidate.type === 'scratch-deleted') &&
     typeof candidate.slug === 'string' &&
     typeof candidate.id === 'string' &&
-    (candidate.mtime === undefined || typeof candidate.mtime === 'string')
+    (candidate.mtime === undefined ||
+      typeof candidate.mtime === 'string' ||
+      typeof candidate.mtime === 'number')
   );
+}
+
+/**
+ * The API sends mtimes as numbers (ms since epoch); this UI keeps them as strings. Convert at the
+ * wire so equality checks (own-save echo suppression) compare like with like.
+ */
+export function toMtimeString(value: unknown): string {
+  return typeof value === 'number' || typeof value === 'string' ? String(value) : '';
+}
+
+/** Normalise an SSE event's mtime to the UI's string form. */
+export function normalizeScratchpadSSEEvent(event: ScratchpadSSEEvent): ScratchpadSSEEvent {
+  return event.mtime === undefined ? event : { ...event, mtime: toMtimeString(event.mtime) };
 }
 
 export class ScratchpadClientError extends Error {
@@ -139,22 +154,25 @@ export const defaultScratchpadClient: ScratchpadClient = {
         response.status
       );
     }
-    return (await response.json()) as ScratchItemDetail;
+    const detail = (await response.json()) as ScratchItemDetail;
+    return { ...detail, mtime: toMtimeString(detail.mtime) };
   },
 
   async saveItem(slug, id, input) {
     const response = await fetch(`${basePath(slug)}/${encodeURIComponent(id)}`, {
       method: 'PUT',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(input),
+      body: JSON.stringify({
+        ...input,
+        // The API validates expectedMtime as a number; omit it when unknown (force saves).
+        expectedMtime: input.expectedMtime === '' ? undefined : Number(input.expectedMtime),
+      }),
     });
     if (response.status === 409) {
       let serverMtime = '';
       try {
         const body = (await response.json()) as { serverMtime?: unknown; error?: unknown };
-        if (typeof body.serverMtime === 'string') {
-          serverMtime = body.serverMtime;
-        }
+        serverMtime = toMtimeString(body.serverMtime);
       } catch {
         // Ignore malformed conflict payload; still raise typed conflict error.
       }
@@ -166,7 +184,8 @@ export const defaultScratchpadClient: ScratchpadClient = {
         response.status
       );
     }
-    return (await response.json()) as ScratchSaveResult;
+    const result = (await response.json()) as ScratchSaveResult;
+    return { ...result, mtime: toMtimeString(result.mtime) };
   },
 
   async patchItem(slug, id, input) {
