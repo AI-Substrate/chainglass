@@ -625,4 +625,46 @@ describe('MarkdownWysiwygEditor', () => {
       console.error = originalError;
     }
   });
+  it('renders task lists as interactive checkboxes and round-trips ticking one box with minimal diff', async () => {
+    const initial = [
+      '# Checklist',
+      '',
+      '- [ ] First task',
+      '- [x] Already done',
+      '- [ ] Third task',
+    ].join('\n');
+    const emitted: string[] = [];
+
+    const { container } = render(
+      <MarkdownWysiwygEditor value={initial} onChange={(v) => emitted.push(v)} />
+    );
+    await waitForEditorReady(container);
+
+    const checkboxes = Array.from(
+      container.querySelectorAll<HTMLInputElement>(
+        'ul[data-type="taskList"] input[type="checkbox"]'
+      )
+    );
+    expect(checkboxes).toHaveLength(3);
+    expect(checkboxes.map((cb) => cb.checked)).toEqual([false, true, false]);
+
+    await act(async () => {
+      checkboxes[0].click();
+    });
+
+    expect(emitted.length).toBeGreaterThan(0);
+    const next = emitted[emitted.length - 1];
+    expect(next).toBe(
+      ['# Checklist', '', '- [x] First task', '- [x] Already done', '- [ ] Third task'].join('\n')
+    );
+
+    // Diff line-by-line: only that single box changed.
+    const beforeLines = initial.split('\n');
+    const afterLines = next.split('\n');
+    expect(afterLines).toHaveLength(beforeLines.length);
+    const changedIndices = beforeLines
+      .map((line, idx) => (line === afterLines[idx] ? -1 : idx))
+      .filter((idx) => idx !== -1);
+    expect(changedIndices).toEqual([2]);
+  });
 });

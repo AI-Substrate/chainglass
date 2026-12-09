@@ -37,8 +37,8 @@ describe('pij page wiring', () => {
   });
 
   it('keeps the channel list inside the mux ceiling', async () => {
-    // MAX_CHANNELS is 20; 7 workspace channels (file-changes, work-unit-state, workflows,
-    // unit-catalog, workflow-execution, pij, clips). Asserted so future additions stay intentional.
+    // MAX_CHANNELS is 20; 8 workspace channels (file-changes, work-unit-state, workflows,
+    // unit-catalog, workflow-execution, pij, clips, scratchpad). Asserted so future additions stay intentional.
     const layout = await source('apps/web/app/(dashboard)/workspaces/[slug]/layout.tsx');
     const channelList = /WORKSPACE_SSE_CHANNELS\s*=\s*\[([\s\S]*?)\]/.exec(layout)?.[1] ?? '';
     // Comments inside the array name channels too (the `pij` entry documents itself) — strip them,
@@ -46,7 +46,7 @@ describe('pij page wiring', () => {
     const channels = channelList.replace(/\/\/.*$/gm, '').match(/'[a-z-]+'/g) ?? [];
 
     expect(channels.length).toBeLessThanOrEqual(20);
-    expect(channels.length).toBe(7);
+    expect(channels.length).toBe(8);
   });
 
   it('adds exactly one workspace nav row, pointing at the page', async () => {

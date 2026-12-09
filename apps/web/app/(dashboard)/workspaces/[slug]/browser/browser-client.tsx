@@ -66,6 +66,7 @@ import {
   PanelShell,
 } from '@/features/_platform/panel-layout';
 import type { PanelMode } from '@/features/_platform/panel-layout';
+import { ScratchpadPanel, useScratchpadToggle } from '@/features/scratchpad';
 import { useSDK, useSDKMru } from '@/lib/sdk/sdk-provider';
 import { restartFlowspaceAction } from '@/lib/server/flowspace-search-action';
 import { GlobalStateConnector } from '@/lib/state';
@@ -261,7 +262,10 @@ function BrowserClientInner({
   const overlay = useTerminalOverlay();
   // One-shot worktree entry flag (?terminal=open): open the Mode A floating terminal
   // overlay for this worktree and immediately strip the flag via history: 'replace'.
-  const exitSplitForEntry = useCallback(() => setSplitOn(false), []);
+  const exitSplitForEntry = useCallback(() => {
+    setSplitOn(false);
+    closeScratchpadRef.current();
+  }, []);
   useOpenTerminalOnEntry(
     params.terminal,
     terminalWorktreePath,
@@ -1457,6 +1461,7 @@ function BrowserClientInner({
         setSplitOn(true);
       } else {
         setSplitOn(false);
+        closeScratchpadRef.current();
         // FX013: reopen the float on the session the split pane was showing
         // (held in overlay state since enter), not a re-derived fallback —
         // otherwise exiting split could jump to a different session.
@@ -1480,7 +1485,7 @@ function BrowserClientInner({
     const handler = (e: Event) => {
       e.stopImmediatePropagation();
       setSplitOn(false);
-      // FX013: reopen on the split pane's live session (see B→A above).
+      closeScratchpadRef.current();
       const exitName = overlay.sessionName ?? inlineSessionName;
       if (exitName) {
         overlay.openTerminal(exitName, overlay.cwd ?? terminalWorktreePath);
@@ -1491,6 +1496,16 @@ function BrowserClientInner({
       window.removeEventListener('terminal:toggle', handler, { capture: true });
     };
   }, [splitOn, overlay, inlineSessionName, terminalWorktreePath]);
+
+  const enterSplitForScratchpad = useCallback(() => {
+    handleSplitToggleChange(true);
+  }, [handleSplitToggleChange]);
+  const { scratchpadOn, closeScratchpad } = useScratchpadToggle({
+    splitOn,
+    onEnterSplit: enterSplitForScratchpad,
+  });
+  const closeScratchpadRef = useRef(closeScratchpad);
+  closeScratchpadRef.current = closeScratchpad;
 
   // FX012: inline pane now drives the singleton via a viewport. When `splitOn`
   // is true, the singleton's xterm DOM moves into this slot — same instance
@@ -1642,7 +1657,9 @@ function BrowserClientInner({
         }
         main={
           <MainPanel>
-            {view === 'remote' ? (
+            {scratchpadOn ? (
+              <ScratchpadPanel slug={slug} onClose={closeScratchpad} />
+            ) : view === 'remote' ? (
               <RemoteViewPanel
                 slug={slug}
                 worktreePath={worktreePath}
