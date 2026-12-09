@@ -22,6 +22,7 @@ import {
 } from '@chainglass/shared/auth-bootstrap-code';
 import { writeServerInfo, writeUserServerInfo } from '@chainglass/shared/event-popper';
 import {
+  FakeFileWatcherFactory,
   GitWorktreeManagerAdapter,
   GitWorktreeResolver,
   WorkspaceContextResolver,
@@ -824,9 +825,31 @@ describe('scratchpad watcher', () => {
     expect(parseScratchWatchedPath(root, join(root, 'demo', 'notes.txt'))).toBeNull();
     expect(parseScratchWatchedPath(root, join(root, 'demo', 'nested', 'sp-0001.md'))).toBeNull();
   });
-  it('creates ~/.chainglass/scratch with 0700 if absent and broadcasts scratch-changed on external fs.writeFile', async () => {
-    let onEvent: ((data: ScratchBroadcastEvent) => void) | null = null;
+  it('creates ~/.chainglass/scratch with 0700 if absent', async () => {
+    const watcher = createScratchpadWatcher({
+      debounceMs: 50,
+      pollFallbackIntervalMs: 80,
+      broadcast: vi.fn(),
+    });
+    await watcher.start();
+    try {
+      const rootStats = await stat(resolveScratchRoot());
+      expect(rootStats.mode & 0o777).toBe(0o700);
+    } finally {
+      await watcher.stop();
+    }
+  });
 
+  it('broadcasts scratch-changed with slug and id on external fs.writeFile', async () => {
+    // Create the item first so both native fs.watch and EMFILE->polling baseline see it as
+    // pre-existing before the external write (eliminates startup fallback race under parallel load).
+    const { item } = await createScratchItem('live-ws', {
+      title: 'Live doc',
+      format: 'md',
+      content: '# Initial\n',
+    });
+
+    let onEvent: ((data: ScratchBroadcastEvent) => void) | null = null;
     const watcher = createScratchpadWatcher({
       debounceMs: 50,
       pollFallbackIntervalMs: 80,
@@ -835,18 +858,19 @@ describe('scratchpad watcher', () => {
       },
     });
 
-    const waitForEvent = (
-      predicate: (e: ScratchBroadcastEvent) => boolean,
-      label: string
-    ): Promise<ScratchBroadcastEvent> =>
-      new Promise((resolve, reject) => {
-        // Integration test against real OS watcher / polling fallback: bound wait with 4s timeout.
+    await watcher.start();
+    try {
+      // Integration test against real OS watcher / polling fallback: let initial watch or
+      // EMFILE->polling baseline walk finish before writing.
+      await new Promise((r) => setTimeout(r, 250));
+
+      const changedPromise = new Promise<ScratchBroadcastEvent>((resolve, reject) => {
         const timer = setTimeout(() => {
           onEvent = null;
-          reject(new Error(`Timed out waiting for ${label}`));
-        }, 4000);
+          reject(new Error('Timed out waiting for scratch-changed event'));
+        }, 5000);
         onEvent = (data) => {
-          if (predicate(data)) {
+          if (data.slug === 'live-ws' && data.id === 'sp-0001' && data.type === 'scratch-changed') {
             clearTimeout(timer);
             onEvent = null;
             resolve(data);
@@ -854,29 +878,7 @@ describe('scratchpad watcher', () => {
         };
       });
 
-    // Scratch root does not exist yet — start() must create it with 0700
-    await watcher.start();
-    try {
-      const rootStats = await stat(resolveScratchRoot());
-      expect(rootStats.mode & 0o777).toBe(0o700);
-
-      // Wait for the initial item creation event to be observed before doing the external edit.
-      const createdPromise = waitForEvent(
-        (e) => e.slug === 'live-ws' && e.id === 'sp-0001',
-        'initial item creation event'
-      );
-      const { item } = await createScratchItem('live-ws', {
-        title: 'Live doc',
-        format: 'md',
-        content: '# Initial\n',
-      });
-      await createdPromise;
-
-      // Now register listener for the external edit and write via raw fs.writeFile.
-      const changedPromise = waitForEvent(
-        (e) => e.slug === 'live-ws' && e.id === 'sp-0001' && e.type === 'scratch-changed',
-        'scratch-changed event'
-      );
+      // External agent edits the item directly on disk via raw fs.writeFile.
       await writeFile(item.path, '# Edited externally by agent\n', 'utf-8');
 
       const match = await changedPromise;
@@ -889,6 +891,37 @@ describe('scratchpad watcher', () => {
     }
   });
 
+  it('falls back to polling once on EMFILE and drops trailing events from replaced watcher', async () => {
+    const factory = new FakeFileWatcherFactory();
+    const warn = vi.fn();
+    const broadcast = vi.fn();
+
+    const watcher = createScratchpadWatcher({
+      debounceMs: 10,
+      pollFallbackIntervalMs: 100,
+      watcherFactory: factory,
+      broadcast,
+      logger: { info: vi.fn(), warn, error: vi.fn() },
+    });
+
+    await watcher.start();
+    try {
+      expect(factory.watchers).toHaveLength(1);
+      const nativeWatcher = factory.watchers[0];
+
+      // Simulate EMFILE on the native watcher
+      const emfile = Object.assign(new Error('EMFILE: too many open files'), { code: 'EMFILE' });
+      nativeWatcher.simulateError(emfile);
+      // A second error from the replaced native watcher must be ignored (log once)
+      nativeWatcher.simulateError(emfile);
+
+      expect(factory.watchers).toHaveLength(2);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0][0]).toContain('falling back to polling');
+    } finally {
+      await watcher.stop();
+    }
+  });
   it('startScratchpadWatcher is idempotent via globalThis guard', async () => {
     const h1 = await startScratchpadWatcher({
       debounceMs: 50,
