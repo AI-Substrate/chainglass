@@ -143,10 +143,10 @@ describe('cg clip CLI', () => {
     removeTmpDir(outsideRepoDir);
   });
 
-  it('registers the clip and scratch commands on createProgram()', () => {
+  it('registers the clip, clips, and scratch commands on createProgram()', () => {
     const program = createProgram();
     const names = program.commands.map((c) => c.name());
-    expect(names).toEqual(['clip', 'scratch']);
+    expect(names).toEqual(['clip', 'clips', 'scratch']);
   });
 
   it('sends text from args with default folder source and discovers server from cwd OUTSIDE repo via user-level file', async () => {

@@ -12,6 +12,14 @@ export {
   runClipCommand,
 } from './commands/clip.command.js';
 export {
+  type ClipsListOptions,
+  type ClipsRmOptions,
+  formatClipPreview,
+  registerClipsCommand,
+  runClipsListCommand,
+  runClipsRmCommand,
+} from './commands/clips.command.js';
+export {
   type ScratchAddOptions,
   type ScratchCommonOptions,
   type ScratchFormat,

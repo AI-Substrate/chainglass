@@ -35,6 +35,18 @@ cg clip --source my-seat "..."          # label who sent it (default: $PIJ_SEAT_
 
 Use it for commands, paths, URLs, tokens of output he asked for — anything he will paste elsewhere.
 
+### Removing clips
+
+List clips to find ids, then delete specific clips or clear a batch:
+
+```bash
+cg clips list                          # newest first: id, time, source, first line
+cg clips list --source my-seat         # filter by source (--json for machine output)
+cg clips rm <id> [<id>...]             # delete specific clips
+cg clips rm --all                      # delete all clips (only when asked)
+cg clips rm --all --source my-seat     # delete all clips from one source
+```
+
 ## Scratchpad — living documents you work through together
 
 Each workspace has a scratchpad: markdown or HTML items he opens beside the terminal, shared by all
