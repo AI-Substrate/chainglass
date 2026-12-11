@@ -23,6 +23,10 @@ export {
 } from './lib/wysiwyg-toolbar-config';
 export { resolveImageUrl } from './lib/image-url';
 export { joinFrontMatter, splitFrontMatter } from './lib/markdown-frontmatter';
+export {
+  applyTrailingNewlines,
+  extractTrailingNewlines,
+} from './lib/markdown-trailing-newlines';
 export { hasTables } from './lib/markdown-has-tables';
 export { exceedsRichSizeCap, RICH_MODE_SIZE_CAP_BYTES } from './lib/rich-size-cap';
 export { sanitizeLinkHref } from './lib/sanitize-link-href';

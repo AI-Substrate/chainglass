@@ -353,6 +353,77 @@ describe('ScratchpadPanel', () => {
     expect(changed).toEqual([2]);
   });
 
+  it('preserves a trailing newline on Preview checkbox save and adds none when original had none', async () => {
+    const withNewline = makeItem(
+      'sp-0032',
+      { title: 'With newline' },
+      '- [ ] a\n- [ ] b\n',
+      '2026-12-08T12:00:00.000Z'
+    );
+    const fakeWith = makeFakeScratchClient([withNewline]);
+
+    const first = renderWithSSE(
+      <ScratchpadPanel
+        slug="demo"
+        client={fakeWith.client}
+        autosaveMs={30}
+        CodeEditorComponent={FakeCodeEditor}
+        MarkdownEditorComponent={MarkdownWysiwygEditor}
+      />
+    );
+
+    await waitForWysiwygReady(first.container);
+    const boxesWith = Array.from(
+      first.container.querySelectorAll<HTMLInputElement>(
+        'ul[data-type="taskList"] input[type="checkbox"]'
+      )
+    );
+    expect(boxesWith).toHaveLength(2);
+    await act(async () => {
+      boxesWith[0].click();
+    });
+
+    await waitFor(() => {
+      expect(fakeWith.saveItem).toHaveBeenCalledTimes(1);
+    });
+    expect(fakeWith.saveItem.mock.calls[0][2].content).toBe('- [x] a\n- [ ] b\n');
+    first.unmount();
+
+    const withoutNewline = makeItem(
+      'sp-0033',
+      { title: 'Without newline' },
+      '- [ ] a\n- [ ] b',
+      '2026-12-08T12:00:00.000Z'
+    );
+    const fakeWithout = makeFakeScratchClient([withoutNewline]);
+
+    const second = renderWithSSE(
+      <ScratchpadPanel
+        slug="demo"
+        client={fakeWithout.client}
+        autosaveMs={30}
+        CodeEditorComponent={FakeCodeEditor}
+        MarkdownEditorComponent={MarkdownWysiwygEditor}
+      />
+    );
+
+    await waitForWysiwygReady(second.container);
+    const boxesWithout = Array.from(
+      second.container.querySelectorAll<HTMLInputElement>(
+        'ul[data-type="taskList"] input[type="checkbox"]'
+      )
+    );
+    expect(boxesWithout).toHaveLength(2);
+    await act(async () => {
+      boxesWithout[0].click();
+    });
+
+    await waitFor(() => {
+      expect(fakeWithout.saveItem).toHaveBeenCalledTimes(1);
+    });
+    expect(fakeWithout.saveItem.mock.calls[0][2].content).toBe('- [x] a\n- [ ] b');
+  });
+
   it('shows 409 conflict UI on stale PUT and supports both Keep mine (force: true) and Reload theirs', async () => {
     const user = userEvent.setup();
     const item = makeItem(

@@ -667,4 +667,64 @@ describe('MarkdownWysiwygEditor', () => {
       .filter((idx) => idx !== -1);
     expect(changedIndices).toEqual([2]);
   });
+
+  it('preserves a trailing newline on rich-mode edits (e.g. ticking a checkbox)', async () => {
+    const initial = '- [ ] a\n- [ ] b\n';
+    const emitted: string[] = [];
+
+    const { container } = render(
+      <MarkdownWysiwygEditor value={initial} onChange={(v) => emitted.push(v)} />
+    );
+    await waitForEditorReady(container);
+
+    const checkboxes = Array.from(
+      container.querySelectorAll<HTMLInputElement>(
+        'ul[data-type="taskList"] input[type="checkbox"]'
+      )
+    );
+    expect(checkboxes).toHaveLength(2);
+
+    await act(async () => {
+      checkboxes[0].click();
+    });
+
+    expect(emitted.length).toBeGreaterThan(0);
+    expect(emitted[emitted.length - 1]).toBe('- [x] a\n- [ ] b\n');
+  });
+
+  it('preserves multiple trailing newlines and adds none when the original had none', async () => {
+    const multi = '- [ ] a\n- [ ] b\n\n';
+    const emittedMulti: string[] = [];
+
+    const first = render(
+      <MarkdownWysiwygEditor value={multi} onChange={(v) => emittedMulti.push(v)} />
+    );
+    await waitForEditorReady(first.container);
+    const firstBoxes = Array.from(
+      first.container.querySelectorAll<HTMLInputElement>(
+        'ul[data-type="taskList"] input[type="checkbox"]'
+      )
+    );
+    await act(async () => {
+      firstBoxes[1].click();
+    });
+    expect(emittedMulti[emittedMulti.length - 1]).toBe('- [ ] a\n- [x] b\n\n');
+    first.unmount();
+
+    const none = '- [ ] a\n- [ ] b';
+    const emittedNone: string[] = [];
+    const second = render(
+      <MarkdownWysiwygEditor value={none} onChange={(v) => emittedNone.push(v)} />
+    );
+    await waitForEditorReady(second.container);
+    const secondBoxes = Array.from(
+      second.container.querySelectorAll<HTMLInputElement>(
+        'ul[data-type="taskList"] input[type="checkbox"]'
+      )
+    );
+    await act(async () => {
+      secondBoxes[0].click();
+    });
+    expect(emittedNone[emittedNone.length - 1]).toBe('- [x] a\n- [ ] b');
+  });
 });

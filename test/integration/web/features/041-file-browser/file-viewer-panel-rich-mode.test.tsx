@@ -189,6 +189,33 @@ describe('FileViewerPanel — Rich-mode integration (T008)', () => {
     const codeEditor = await screen.findByTestId('code-editor');
     expect((codeEditor as HTMLTextAreaElement).value).toMatch(/edited/);
   });
+
+  it('preserves the original trailing newline when editing and saving in Rich mode', async () => {
+    const user = userEvent.setup();
+    const fake = new FakeSaveFile();
+    const { container } = render(
+      <Harness
+        initialMode="rich"
+        initialContent={'- [ ] a\n- [ ] b\n'}
+        saveFileImpl={fake.invoke}
+      />
+    );
+    await waitForRichEditor(container);
+
+    const checkboxes = Array.from(
+      container.querySelectorAll<HTMLInputElement>(
+        'ul[data-type="taskList"] input[type="checkbox"]'
+      )
+    );
+    expect(checkboxes).toHaveLength(2);
+    await act(async () => {
+      checkboxes[0].click();
+    });
+
+    await user.click(screen.getByRole('button', { name: /save file/i }));
+    expect(fake.calls).toHaveLength(1);
+    expect(fake.calls[0].content).toBe('- [x] a\n- [ ] b\n');
+  });
 });
 
 describe('FileViewerPanel — FakeSaveFile DI (T009)', () => {

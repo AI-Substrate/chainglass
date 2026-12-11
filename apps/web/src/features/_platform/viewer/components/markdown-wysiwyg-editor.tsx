@@ -20,6 +20,7 @@ import { Button } from '@/components/ui/button';
 
 import { buildMarkdownExtensions } from '../lib/build-markdown-extensions';
 import { joinFrontMatter, splitFrontMatter } from '../lib/markdown-frontmatter';
+import { applyTrailingNewlines, extractTrailingNewlines } from '../lib/markdown-trailing-newlines';
 import type { MarkdownWysiwygEditorProps } from '../lib/wysiwyg-extensions';
 
 // ---------------------------------------------------------------------------
@@ -119,6 +120,7 @@ function MarkdownWysiwygEditorInner({
   const onOpenLinkDialogRef = useRef(onOpenLinkDialog);
   onOpenLinkDialogRef.current = onOpenLinkDialog;
   const frontMatterRef = useRef<string>('');
+  const trailingNewlinesRef = useRef<string>('');
 
   const editor = useEditor({
     immediatelyRender: false,
@@ -136,7 +138,8 @@ function MarkdownWysiwygEditorInner({
         const storage = (updatedEditor.storage as { markdown?: { getMarkdown: () => string } })
           .markdown;
         const bodyMarkdown = storage?.getMarkdown() ?? '';
-        const assembled = joinFrontMatter(frontMatterRef.current, bodyMarkdown);
+        const joined = joinFrontMatter(frontMatterRef.current, bodyMarkdown);
+        const assembled = applyTrailingNewlines(joined, trailingNewlinesRef.current);
         lastRenderedValueRef.current = assembled;
         onChangeRef.current(assembled);
       } catch (err) {
@@ -154,6 +157,7 @@ function MarkdownWysiwygEditorInner({
     try {
       const { frontMatter, body } = splitFrontMatter(value);
       frontMatterRef.current = frontMatter;
+      trailingNewlinesRef.current = extractTrailingNewlines(value);
       lastRenderedValueRef.current = value;
       editor
         .chain()
