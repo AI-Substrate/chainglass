@@ -180,6 +180,15 @@ export function ScratchpadPanel({
   mtimeRef.current = mtime;
   const draftContentRef = useRef(draftContent);
   draftContentRef.current = draftContent;
+  const activeItemIdRef = useRef<string | null>(null);
+  activeItemIdRef.current = activeItem?.id ?? null;
+  const conflictRef = useRef<ConflictState | null>(conflict);
+  conflictRef.current = conflict;
+  const clientRef = useRef(client);
+  clientRef.current = client;
+  const slugRef = useRef(slug);
+  slugRef.current = slug;
+  const unmountedRef = useRef(false);
   const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const saveInFlightRef = useRef(false);
   const [saveRetryTick, setSaveRetryTick] = useState(0);
@@ -317,9 +326,32 @@ export function ScratchpadPanel({
     void loadItem(selectedId);
   }, [selectedId, loadItem]);
 
-  // Clear pending autosave timer on unmount
-  useEffect(() => () => clearAutosaveTimer(), [clearAutosaveTimer]);
-
+  // Flush any pending unsaved edits on unmount so leaving scratchpad mode (e.g.
+  // selecting a file in the tree or toggling off) never drops recent typing.
+  useEffect(() => {
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
+      const hadPendingTimer = autosaveTimerRef.current !== null;
+      clearAutosaveTimer();
+      const id = activeItemIdRef.current;
+      if (
+        id &&
+        isDirtyRef.current &&
+        conflictRef.current === null &&
+        (hadPendingTimer || !saveInFlightRef.current)
+      ) {
+        void clientRef.current
+          .saveItem(slugRef.current, id, {
+            content: draftContentRef.current,
+            expectedMtime: mtimeRef.current,
+          })
+          .catch(() => {
+            // Best-effort flush on unmount — panel is already leaving the tree.
+          });
+      }
+    };
+  }, [clearAutosaveTimer]);
   const performSave = useCallback(
     async (
       id: string,
@@ -338,7 +370,7 @@ export function ScratchpadPanel({
           ...(options?.force ? { force: true } : {}),
         });
         recordOwnSaveMtime(id, result.mtime);
-        if (selectedIdRef.current !== id) return;
+        if (unmountedRef.current || selectedIdRef.current !== id) return;
         setMtime(result.mtime);
         setServerContent(contentToSave);
         setActiveItem(result.item);
@@ -352,7 +384,7 @@ export function ScratchpadPanel({
         setConflict(null);
         setSaveStatus('saved');
       } catch (err) {
-        if (selectedIdRef.current !== id) return;
+        if (unmountedRef.current || selectedIdRef.current !== id) return;
         if (err instanceof ScratchpadConflictError) {
           setConflict({ kind: 'save-conflict', serverMtime: err.serverMtime });
           setSaveStatus('idle');
@@ -364,7 +396,11 @@ export function ScratchpadPanel({
         saveInFlightRef.current = false;
         // If the user typed again while the PUT was in flight, reschedule autosave
         // so the newer edits are not stranded.
-        if (selectedIdRef.current === id && draftContentRef.current !== contentToSave) {
+        if (
+          !unmountedRef.current &&
+          selectedIdRef.current === id &&
+          draftContentRef.current !== contentToSave
+        ) {
           setSaveRetryTick((t) => t + 1);
         }
       }

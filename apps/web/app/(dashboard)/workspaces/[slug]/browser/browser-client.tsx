@@ -883,6 +883,7 @@ function BrowserClientInner({
       lastFileSelectionRef.current = { filePath, at: now };
 
       if (isDoubleSelect) {
+        closeScratchpadRef.current();
         if (!wasSelected) {
           await fileNav.handleSelect(filePath);
         }
@@ -891,6 +892,7 @@ function BrowserClientInner({
       }
 
       if (wasSelected) {
+        closeScratchpadRef.current();
         return;
       }
 
@@ -1503,6 +1505,7 @@ function BrowserClientInner({
   const { scratchpadOn, closeScratchpad } = useScratchpadToggle({
     splitOn,
     onEnterSplit: enterSplitForScratchpad,
+    selectedFile,
   });
   const closeScratchpadRef = useRef(closeScratchpad);
   closeScratchpadRef.current = closeScratchpad;

@@ -23,6 +23,7 @@ import '@testing-library/jest-dom/vitest';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { FileViewerPanel } from '@/features/041-file-browser/components/file-viewer-panel';
 import { TerminalPaneHeader } from '@/features/064-terminal/components/terminal-pane-header';
 import type { CodeEditorProps } from '@/features/_platform/viewer';
 import { MarkdownWysiwygEditor } from '@/features/_platform/viewer/components/markdown-wysiwyg-editor';
@@ -830,6 +831,105 @@ describe('TerminalPaneHeader Scratchpad button & split-mode wiring', () => {
     expect(screen.getByTestId('main-view').textContent).toBe('file-viewer');
   });
 
+  it('selecting a file leaves scratchpad mode to show FileViewerPanel, keeps split on, flushes pending scratchpad edits, and re-toggle brings scratchpad back', async () => {
+    const user = userEvent.setup();
+    const initialMtime = '2026-12-08T12:00:00.000Z';
+    const item = makeItem('sp-0040', { title: 'Working notes' }, 'initial note', initialMtime);
+    const fake = makeFakeScratchClient([item]);
+
+    function FileSelectionHarness() {
+      const [splitOn, setSplitOn] = useState(false);
+      const [selectedFile, setSelectedFile] = useState<string | undefined>('README.md');
+      const enterSplit = useCallback(() => setSplitOn(true), []);
+      const { scratchpadOn, closeScratchpad } = useScratchpadToggle({
+        splitOn,
+        onEnterSplit: enterSplit,
+        selectedFile,
+      });
+
+      return (
+        <div>
+          <span data-testid="split-state">{splitOn ? 'split' : 'single'}</span>
+          <button
+            type="button"
+            data-testid="select-other-file"
+            onClick={() => setSelectedFile('src/app.ts')}
+          >
+            Select src/app.ts
+          </button>
+          <div data-testid="left-pane">
+            {scratchpadOn ? (
+              <ScratchpadPanel
+                slug="demo"
+                onClose={closeScratchpad}
+                client={fake.client}
+                autosaveMs={60_000}
+                CodeEditorComponent={FakeCodeEditor}
+                MarkdownEditorComponent={MarkdownWysiwygEditor}
+              />
+            ) : selectedFile ? (
+              <FileViewerPanel
+                filePath={selectedFile}
+                content={`// content of ${selectedFile}`}
+                language="typescript"
+                mtime="1"
+                mode="preview"
+                onModeChange={() => {}}
+                onSave={() => {}}
+                onRefresh={() => {}}
+              />
+            ) : null}
+          </div>
+        </div>
+      );
+    }
+
+    renderWithSSE(<FileSelectionHarness />);
+
+    // 1. Toggle scratchpad on -> Mode B split + ScratchpadPanel mounted in left pane.
+    act(() => {
+      window.dispatchEvent(new CustomEvent(SCRATCHPAD_TOGGLE_EVENT));
+    });
+    expect(screen.getByTestId('split-state').textContent).toBe('split');
+    expect(await screen.findByTestId('scratchpad-panel')).toBeInTheDocument();
+
+    // 2. Make a local edit with a long autosave debounce (60s) so the timer has NOT fired yet.
+    await user.click(await screen.findByTestId('scratchpad-mode-raw'));
+    const editor = (await screen.findByTestId('fake-code-editor')) as HTMLTextAreaElement;
+    fireEvent.change(editor, { target: { value: 'typed right before clicking file' } });
+    expect(fake.saveItem).not.toHaveBeenCalled();
+
+    // 3. Select a file (simulating tree click / search / recent feed / link changing ?file=).
+    await user.click(screen.getByTestId('select-other-file'));
+
+    // Scratchpad leaves, FileViewerPanel renders the selected file, terminal split stays on.
+    await waitFor(() => {
+      expect(screen.queryByTestId('scratchpad-panel')).toBeNull();
+    });
+    expect(screen.getByTestId('split-state').textContent).toBe('split');
+    expect(screen.getByTestId('left-pane').textContent).toContain('// content of src/app.ts');
+
+    // Pending scratchpad edit was flushed on leave rather than dropped.
+    expect(fake.saveItem).toHaveBeenCalledTimes(1);
+    expect(fake.saveItem).toHaveBeenCalledWith('demo', 'sp-0040', {
+      content: 'typed right before clicking file',
+      expectedMtime: initialMtime,
+    });
+
+    // 4. Re-toggling scratchpad brings ScratchpadPanel back with the saved edit intact.
+    act(() => {
+      window.dispatchEvent(new CustomEvent(SCRATCHPAD_TOGGLE_EVENT));
+    });
+    expect(screen.getByTestId('split-state').textContent).toBe('split');
+    expect(await screen.findByTestId('scratchpad-panel')).toBeInTheDocument();
+    await user.click(await screen.findByTestId('scratchpad-mode-raw'));
+    await waitFor(() => {
+      expect((screen.getByTestId('fake-code-editor') as HTMLTextAreaElement).value).toBe(
+        'typed right before clicking file'
+      );
+    });
+  });
+
   it('subscribes workspace layout to scratchpad SSE channel and wires ScratchpadPanel in BrowserClient', async () => {
     const layout = await readFile(
       join(REPO_ROOT, 'apps/web/app/(dashboard)/workspaces/[slug]/layout.tsx'),
@@ -843,6 +943,7 @@ describe('TerminalPaneHeader Scratchpad button & split-mode wiring', () => {
       'utf8'
     );
     expect(browserClient).toContain('useScratchpadToggle');
+    expect(browserClient).toContain('selectedFile,');
     expect(browserClient).toContain('<ScratchpadPanel');
   });
 });
