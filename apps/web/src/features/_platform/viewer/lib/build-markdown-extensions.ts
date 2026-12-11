@@ -18,6 +18,7 @@ import { Markdown } from 'tiptap-markdown';
 
 import { CodeBlockLanguagePill } from './code-block-language-pill';
 import { sanitizeLinkHref } from './sanitize-link-href';
+import { ScratchField, ScratchFieldBase } from './scratch-field';
 import type { ImageUrlResolver } from './wysiwyg-extensions';
 
 const DEFAULT_PLACEHOLDER = 'Start writing…';
@@ -108,6 +109,7 @@ export function buildMarkdownExtensions(config?: BuildMarkdownExtensionsConfig):
       },
     }) as Extension,
     TaskItem.configure({ nested: true }) as Extension,
+    (headless ? ScratchFieldBase : ScratchField) as Extension,
     Placeholder.configure({ placeholder }) as Extension,
     TiptapLink.configure({
       openOnClick: false,

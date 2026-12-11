@@ -596,3 +596,90 @@
   margin-top: 0;
   margin-bottom: 0.25rem;
 }
+
+/*
+ * Inline question fields (`:check[...]`, `:choice[...]{options="..."}`,
+ * `:input[...]{placeholder="..."}`) inside the WYSIWYG markdown editor.
+ */
+.md-wysiwyg .md-scratch-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  vertical-align: baseline;
+  margin: 0 0.125rem;
+}
+.md-wysiwyg .md-scratch-field-checkbox {
+  cursor: pointer;
+  width: 0.9rem;
+  height: 0.9rem;
+  vertical-align: middle;
+  accent-color: hsl(var(--primary));
+}
+.md-wysiwyg .md-scratch-field-segmented {
+  display: inline-flex;
+  align-items: center;
+  margin: 0;
+  padding: 0;
+  border: 1px solid hsl(var(--border));
+  border-radius: 0.375rem;
+  overflow: hidden;
+  background: hsl(var(--muted) / 0.4);
+  vertical-align: middle;
+}
+.md-wysiwyg .md-scratch-field-seg-btn {
+  border: 0;
+  border-right: 1px solid hsl(var(--border));
+  background: transparent;
+  color: hsl(var(--muted-foreground));
+  font-size: 0.75rem;
+  line-height: 1.25;
+  padding: 0.125rem 0.5rem;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.md-wysiwyg .md-scratch-field-seg-btn:last-child {
+  border-right: 0;
+}
+.md-wysiwyg .md-scratch-field-seg-btn:hover:not(:disabled) {
+  background: hsl(var(--accent));
+  color: hsl(var(--accent-foreground));
+}
+.md-wysiwyg .md-scratch-field-seg-btn-active {
+  background: hsl(var(--primary));
+  color: hsl(var(--primary-foreground));
+  font-weight: 500;
+}
+.md-wysiwyg .md-scratch-field-seg-btn-active:hover:not(:disabled) {
+  background: hsl(var(--primary) / 0.9);
+  color: hsl(var(--primary-foreground));
+}
+.md-wysiwyg .md-scratch-field-select {
+  height: 1.5rem;
+  padding: 0 0.375rem;
+  font-size: 0.8125rem;
+  line-height: 1.25;
+  border: 1px solid hsl(var(--border));
+  border-radius: 0.375rem;
+  background: hsl(var(--background));
+  color: hsl(var(--foreground));
+  cursor: pointer;
+  vertical-align: middle;
+}
+.md-wysiwyg .md-scratch-field-input {
+  height: 1.5rem;
+  padding: 0 0.375rem;
+  font-size: 0.8125rem;
+  line-height: 1.25;
+  border: 1px solid hsl(var(--border));
+  border-radius: 0.375rem;
+  background: hsl(var(--background));
+  color: hsl(var(--foreground));
+  vertical-align: middle;
+  min-width: 5rem;
+  max-width: 18rem;
+}
+.md-wysiwyg .md-scratch-field-input:focus,
+.md-wysiwyg .md-scratch-field-select:focus {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: 1px;
+}
