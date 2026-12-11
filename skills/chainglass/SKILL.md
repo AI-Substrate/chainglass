@@ -9,11 +9,15 @@ Jordan runs chainglass (a web UI over his tmux terminals). The `cg` CLI lets you
 of him there. It talks to the chainglass server running on this machine using a local token, so it
 works from any repo or worktree on this machine and nowhere else.
 
-**Invoke it by its full path** (there is no reliable global `cg`):
+**Invoke it by its full path** (there is no reliable global `cg`). Define a shell function first in the
+same command; do NOT put it in a variable like `CG="node …"`, because zsh does not split `$CG` into
+words and every call fails with "no such file or directory":
 
 ```bash
-CG="node /Users/jordanknight/substrate/chainglass/apps/cli/dist/cli.cjs"
+cg() { node /Users/jordanknight/substrate/chainglass/apps/cli/dist/cli.cjs "$@"; }
 ```
+
+Each tool call runs in a fresh shell, so define `cg` again in every command that uses it.
 
 If a command says no server was found, chainglass isn't running: tell Jordan, don't retry in a loop.
 
@@ -24,9 +28,9 @@ terminal, newest first, with a copy button and selectable text. Clips are global
 deletes them.
 
 ```bash
-$CG clip "the exact text"              # short text
-some-command | $CG clip                 # from stdin (multi-line is fine)
-$CG clip --source my-seat "..."          # label who sent it (default: $PIJ_SEAT_ID or folder name)
+cg clip "the exact text"              # short text
+some-command | cg clip                 # from stdin (multi-line is fine)
+cg clip --source my-seat "..."          # label who sent it (default: $PIJ_SEAT_ID or folder name)
 ```
 
 Use it for commands, paths, URLs, tokens of output he asked for — anything he will paste elsewhere.
@@ -40,16 +44,16 @@ view refreshes live when you save. He can also edit them (rich text) and tick ch
 file before editing if time has passed.
 
 ```bash
-$CG scratch add --title "Release checklist" --description "what's left before Friday" <<'EOF'
+cg scratch add --title "Release checklist" --description "what's left before Friday" <<'EOF'
 - [ ] fix the upload hang
 - [ ] rebuild prod
 EOF
 # prints:  sp-0007  /Users/jordanknight/.chainglass/scratch/<workspace>/sp-0007.md
 
-$CG scratch list                 # id, title, updated — for the workspace of the current directory
-$CG scratch get sp-0007          # print the content
-$CG scratch path sp-0007         # print the file path, then edit that file directly
-$CG scratch rm sp-0007           # delete (only when asked)
+cg scratch list                 # id, title, updated — for the workspace of the current directory
+cg scratch get sp-0007          # print the content
+cg scratch path sp-0007         # print the file path, then edit that file directly
+cg scratch rm sp-0007           # delete (only when asked)
 # any command: --workspace <slug> to target another workspace; --json for machine output
 ```
 
