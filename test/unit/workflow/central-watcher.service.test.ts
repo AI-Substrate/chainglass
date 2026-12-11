@@ -18,7 +18,7 @@ import {
   Workspace,
 } from '@chainglass/workflow';
 import type { FakeFileWatcher, WatcherEvent } from '@chainglass/workflow';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // ═══════════════════════════════════════════════════════════════
 // Test Helpers
@@ -121,42 +121,34 @@ describe('CentralWatcherService', () => {
   // ═════════════════════════════════════════════════════════════
 
   describe('start/stop lifecycle', () => {
-    it('should create one watcher per worktree plus registry watcher', async () => {
+    it('should create watchers ONLY for main worktrees plus registry watcher at startup', async () => {
       /*
       Test Doc:
-      - Why: AC1 + CF-07 require one IFileWatcher per worktree plus one registry watcher
-      - Contract: start() creates N data watchers + N source watchers + 1 registry watcher
-      - Usage Notes: 2 worktrees → 5 total watchers (2 data + 2 source + 1 registry)
-      - Quality Contribution: Ensures proper watcher fan-out per worktree
-      - Worked Example: 1 workspace with 2 worktrees → factory.getWatcherCount() === 5
+      - Why: Linked worktrees must NOT be watched eagerly at startup (prevents machine-wide EMFILE).
+      - Contract: start() creates data + source watchers for main worktrees + 1 registry watcher only.
+      - Worked Example: 1 workspace with 2 worktrees (1 main + 1 linked) → 1 data + 1 source + 1 registry = 3
       */
       setupTwoWorktrees(registry, resolver, fs);
 
       await service.start();
 
-      // 2 data watchers + 2 source watchers + 1 registry watcher = 5
-      expect(factory.getWatcherCount()).toBe(5);
+      // 1 main data watcher + 1 main source watcher + 1 registry watcher = 3 (linked /repo-wt deferred)
+      expect(factory.getWatcherCount()).toBe(3);
+      expect(factory.findWatcherByPath('/repo/.chainglass/data')).toBeDefined();
+      expect(factory.findWatcherByPath('/repo')).toBeDefined();
+      expect(factory.findWatcherByPath('/repo-wt/.chainglass/data')).toBeUndefined();
+      expect(factory.findWatcherByPath('/repo-wt')).toBeUndefined();
     });
 
-    it('should watch <worktree>/.chainglass/data/ for each worktree', async () => {
-      /*
-      Test Doc:
-      - Why: AC1 specifies watching .chainglass/data/ recursively per worktree
-      - Contract: Each data watcher watches the correct .chainglass/data/ path
-      - Usage Notes: Check FakeFileWatcher.getWatchedPaths() for each worktree
-      - Quality Contribution: Verifies correct watch paths prevent missed events
-      - Worked Example: worktree /repo → watcher watches /repo/.chainglass/data/
-      */
+    it('should watch <worktree>/.chainglass/data/ for main worktree and on-demand linked worktree', async () => {
       setupTwoWorktrees(registry, resolver, fs);
 
       await service.start();
+      const release = await service.acquireWorktree('/repo-wt', 'ws-1');
 
-      // First two watchers are data watchers (order: creation order)
-      const watcher0 = factory.getWatcher(0) as FakeFileWatcher;
-      const watcher1 = factory.getWatcher(1) as FakeFileWatcher;
-
-      expect(watcher0.getWatchedPaths()).toContain('/repo/.chainglass/data');
-      expect(watcher1.getWatchedPaths()).toContain('/repo-wt/.chainglass/data');
+      expect(factory.findWatcherByPath('/repo/.chainglass/data')).toBeDefined();
+      expect(factory.findWatcherByPath('/repo-wt/.chainglass/data')).toBeDefined();
+      release();
     });
 
     it('should create registry watcher for workspaces.json', async () => {
@@ -304,15 +296,7 @@ describe('CentralWatcherService', () => {
       expect(registryWatcher.getWatchedPaths()).toContain(REGISTRY_DIR);
     });
 
-    it('should skip data watchers for worktrees without .chainglass/data/ but still create source watchers', async () => {
-      /*
-      Test Doc:
-      - Why: Robustness — worktree may not have been initialized with chainglass
-      - Contract: Only data watchers gate on .chainglass/data/; source watchers created for all worktrees
-      - Usage Notes: fs.exists() check prevents data-watching non-existent directories
-      - Quality Contribution: Ensures file browser live events work for uninitialized workspaces (FX001)
-      - Worked Example: 2 worktrees, 1 has data dir → 1 data + 2 source + 1 registry = 4
-      */
+    it('should skip data watchers for worktrees without .chainglass/data/ but still create source watchers when watched', async () => {
       const ws = createTestWorkspace('ws-1', '/repo');
       registry.addWorkspace(ws);
       resolver.setWorktrees('/repo', [
@@ -338,18 +322,17 @@ describe('CentralWatcherService', () => {
 
       await service.start();
 
-      // 1 data watcher + 2 source watchers + 1 registry watcher = 4
+      // Startup: 1 main data + 1 main source + 1 registry = 3
+      expect(factory.getWatcherCount()).toBe(3);
+
+      // Acquiring linked /repo-wt adds its source watcher only (no data dir)
+      const release = await service.acquireWorktree('/repo-wt', 'ws-1');
       expect(factory.getWatcherCount()).toBe(4);
-
-      // Data watcher only for /repo (has .chainglass/data)
-      const dataWatcher = factory.findWatcherByPath('/repo/.chainglass/data');
-      expect(dataWatcher).toBeDefined();
-
-      // Source watchers for BOTH worktrees (FX001: no data dir gate)
-      const sourceWatcher1 = factory.findWatcherByPath('/repo');
-      const sourceWatcher2 = factory.findWatcherByPath('/repo-wt');
-      expect(sourceWatcher1).toBeDefined();
-      expect(sourceWatcher2).toBeDefined();
+      expect(factory.findWatcherByPath('/repo/.chainglass/data')).toBeDefined();
+      expect(factory.findWatcherByPath('/repo')).toBeDefined();
+      expect(factory.findWatcherByPath('/repo-wt')).toBeDefined();
+      expect(factory.findWatcherByPath('/repo-wt/.chainglass/data')).toBeUndefined();
+      release();
     });
   });
 
@@ -479,31 +462,27 @@ describe('CentralWatcherService', () => {
       expect(adapter.calls).toHaveLength(1);
     });
 
-    it('should dispatch from multiple worktree watchers', async () => {
-      /*
-      Test Doc:
-      - Why: AC1 + AC3 — events from different worktrees must both reach adapters
-      - Contract: Events from each worktree's watcher dispatched to all adapters
-      - Usage Notes: Each data watcher independently dispatches events
-      - Quality Contribution: Ensures multi-worktree setups work correctly
-      - Worked Example: 2 worktrees, event from each → adapter receives 2 events with correct metadata
-      */
+    it('should dispatch from multiple worktree watchers (main + on-demand linked)', async () => {
       setupTwoWorktrees(registry, resolver, fs);
 
       const adapter = new FakeWatcherAdapter('test');
       service.registerAdapter(adapter);
 
       await service.start();
+      const release = await service.acquireWorktree('/repo-wt', 'ws-1');
 
-      const watcher0 = factory.getWatcher(0) as FakeFileWatcher;
-      const watcher1 = factory.getWatcher(1) as FakeFileWatcher;
+      const mainWatcher = factory.findWatcherByPath('/repo/.chainglass/data') as FakeFileWatcher;
+      const linkedWatcher = factory.findWatcherByPath(
+        '/repo-wt/.chainglass/data'
+      ) as FakeFileWatcher;
 
-      watcher0.simulateChange('/repo/.chainglass/data/file.json');
-      watcher1.simulateChange('/repo-wt/.chainglass/data/file.json');
+      mainWatcher.simulateChange('/repo/.chainglass/data/file.json');
+      linkedWatcher.simulateChange('/repo-wt/.chainglass/data/file.json');
 
       expect(adapter.calls).toHaveLength(2);
       expect(adapter.calls[0].worktreePath).toBe('/repo');
       expect(adapter.calls[1].worktreePath).toBe('/repo-wt');
+      release();
     });
   });
 
@@ -835,15 +814,16 @@ describe('CentralWatcherService', () => {
       expect(sourceWatcher?.getWatchedPaths()).toContain('/repo');
     });
 
-    it('should create source watchers for multiple worktrees', async () => {
+    it('should create source watchers for multiple worktrees when linked worktree is acquired', async () => {
       setupTwoWorktrees(registry, resolver, fs);
 
       await service.start();
+      expect(factory.findWatcherByPath('/repo')).toBeDefined();
+      expect(factory.findWatcherByPath('/repo-wt')).toBeUndefined();
 
-      const sourceWatcher1 = factory.findWatcherByPath('/repo');
-      const sourceWatcher2 = factory.findWatcherByPath('/repo-wt');
-      expect(sourceWatcher1).toBeDefined();
-      expect(sourceWatcher2).toBeDefined();
+      const release = await service.acquireWorktree('/repo-wt', 'ws-1');
+      expect(factory.findWatcherByPath('/repo-wt')).toBeDefined();
+      release();
     });
 
     it('should configure source watchers with ignored patterns', async () => {
@@ -1049,6 +1029,233 @@ describe('CentralWatcherService', () => {
       // Source watcher exists for the new workspace
       const sourceWatcher = factory.findWatcherByPath('/repo2');
       expect(sourceWatcher).toBeDefined();
+    });
+  });
+
+  // ═════════════════════════════════════════════════════════════
+  // Lazy on-demand worktree watching, LRU cap & EMFILE fallback
+  // ═════════════════════════════════════════════════════════════
+
+  describe('lazy on-demand worktree watchers, LRU cap, and EMFILE fallback', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('starts watchers ONLY for main worktrees even with 100 registered worktrees', async () => {
+      // 2 workspaces, 50 worktrees each = 100 registered worktrees total
+      for (const wsIdx of [1, 2]) {
+        const mainPath = `/repos/ws-${wsIdx}`;
+        registry.addWorkspace(createTestWorkspace(`ws-${wsIdx}`, mainPath));
+        fs.setDir(`${mainPath}/.chainglass/data`);
+        const wts = [
+          {
+            path: mainPath,
+            head: 'a'.repeat(40),
+            branch: 'main',
+            isDetached: false,
+            isBare: false,
+            isPrunable: false,
+          },
+        ];
+        for (let i = 1; i < 50; i++) {
+          const wtPath = `/repos/ws-${wsIdx}-wt-${i}`;
+          fs.setDir(`${wtPath}/.chainglass/data`);
+          wts.push({
+            path: wtPath,
+            head: 'b'.repeat(40),
+            branch: `feat-${i}`,
+            isDetached: false,
+            isBare: false,
+            isPrunable: false,
+          });
+        }
+        resolver.setWorktrees(mainPath, wts);
+      }
+
+      await service.start();
+
+      // 2 main data watchers + 2 main source watchers + 1 registry watcher = 5 (NOT 201!)
+      expect(factory.getWatcherCount()).toBe(5);
+      expect(factory.findWatcherByPath('/repos/ws-1')).toBeDefined();
+      expect(factory.findWatcherByPath('/repos/ws-2')).toBeDefined();
+      expect(factory.findWatcherByPath('/repos/ws-1-wt-1')).toBeUndefined();
+      expect(factory.findWatcherByPath('/repos/ws-2-wt-49')).toBeUndefined();
+
+      // Rescan must keep linked worktrees unwatched
+      await service.rescan();
+      expect(factory.getWatcherCount()).toBe(5);
+    });
+
+    it('starts watchers when a viewer arrives and closes them after the grace period when the last viewer leaves', async () => {
+      vi.useFakeTimers();
+      setupTwoWorktrees(registry, resolver, fs);
+      service = new CentralWatcherService(registry, resolver, fs, factory, REGISTRY_PATH, logger, {
+        releaseGraceMs: 60_000,
+      });
+
+      await service.start();
+      expect(factory.findWatcherByPath('/repo-wt')).toBeUndefined();
+
+      // Viewer 1 acquires linked worktree -> data + source watchers start
+      const release1 = await service.acquireWorktree('/repo-wt', 'ws-1');
+      const dataWatcher = factory.findWatcherByPath('/repo-wt/.chainglass/data') as FakeFileWatcher;
+      const sourceWatcher = factory.findWatcherByPath('/repo-wt') as FakeFileWatcher;
+      expect(dataWatcher).toBeDefined();
+      expect(sourceWatcher).toBeDefined();
+      expect(dataWatcher.isClosed()).toBe(false);
+      expect(sourceWatcher.isClosed()).toBe(false);
+
+      // Viewer 2 also acquires -> no duplicate watchers
+      const countBefore = factory.getWatcherCount();
+      const release2 = await service.acquireWorktree('/repo-wt', 'ws-1');
+      expect(factory.getWatcherCount()).toBe(countBefore);
+
+      // Viewer 1 leaves -> still held by Viewer 2 even after grace period
+      release1();
+      vi.advanceTimersByTime(65_000);
+      await flushMicrotasks();
+      expect(dataWatcher.isClosed()).toBe(false);
+      expect(sourceWatcher.isClosed()).toBe(false);
+
+      // Viewer 2 leaves -> watchers stay alive during grace period
+      release2();
+      vi.advanceTimersByTime(59_000);
+      await flushMicrotasks();
+      expect(dataWatcher.isClosed()).toBe(false);
+      expect(sourceWatcher.isClosed()).toBe(false);
+
+      // After grace period elapses -> both watchers close
+      vi.advanceTimersByTime(2_000);
+      await flushMicrotasks();
+      expect(dataWatcher.isClosed()).toBe(true);
+      expect(sourceWatcher.isClosed()).toBe(true);
+    });
+
+    it('cancels grace-period release if a new viewer arrives before expiry', async () => {
+      vi.useFakeTimers();
+      setupTwoWorktrees(registry, resolver, fs);
+      service = new CentralWatcherService(registry, resolver, fs, factory, REGISTRY_PATH, logger, {
+        releaseGraceMs: 60_000,
+      });
+
+      await service.start();
+      const release1 = await service.acquireWorktree('/repo-wt', 'ws-1');
+      const sourceWatcher = factory.findWatcherByPath('/repo-wt') as FakeFileWatcher;
+
+      release1();
+      vi.advanceTimersByTime(30_000);
+      const release2 = await service.acquireWorktree('/repo-wt', 'ws-1');
+
+      // Past original deadline — watcher must still be open
+      vi.advanceTimersByTime(40_000);
+      await flushMicrotasks();
+      expect(sourceWatcher.isClosed()).toBe(false);
+
+      release2();
+      vi.advanceTimersByTime(60_000);
+      await flushMicrotasks();
+      expect(sourceWatcher.isClosed()).toBe(true);
+    });
+
+    it('enforces the on-demand cap by evicting least-recently-viewed worktrees and logs once', async () => {
+      setupSingleWorktree(registry, resolver, fs);
+      service = new CentralWatcherService(registry, resolver, fs, factory, REGISTRY_PATH, logger, {
+        maxOnDemandWorktrees: 3,
+        releaseGraceMs: 60_000,
+      });
+
+      await service.start();
+
+      const r1 = await service.acquireWorktree('/wt-1', 'ws-1');
+      const r2 = await service.acquireWorktree('/wt-2', 'ws-1');
+      const r3 = await service.acquireWorktree('/wt-3', 'ws-1');
+
+      // Touch /wt-1 again so /wt-2 becomes least-recently-viewed
+      const r1b = await service.acquireWorktree('/wt-1', 'ws-1');
+
+      const w1 = factory.findWatcherByPath('/wt-1') as FakeFileWatcher;
+      const w2 = factory.findWatcherByPath('/wt-2') as FakeFileWatcher;
+      const w3 = factory.findWatcherByPath('/wt-3') as FakeFileWatcher;
+      expect(w1.isClosed()).toBe(false);
+      expect(w2.isClosed()).toBe(false);
+      expect(w3.isClosed()).toBe(false);
+
+      // Acquiring /wt-4 exceeds cap (3) -> /wt-2 (LRU) evicted
+      const r4 = await service.acquireWorktree('/wt-4', 'ws-1');
+      expect(w2.isClosed()).toBe(true);
+      expect(w1.isClosed()).toBe(false);
+      expect(w3.isClosed()).toBe(false);
+      expect((factory.findWatcherByPath('/wt-4') as FakeFileWatcher).isClosed()).toBe(false);
+
+      // Acquiring /wt-5 evicts /wt-3 (next LRU), and cap warning is logged ONCE total
+      const r5 = await service.acquireWorktree('/wt-5', 'ws-1');
+      expect(w3.isClosed()).toBe(true);
+
+      const capWarnings = logger
+        .getEntriesByLevel(LogLevel.WARN)
+        .filter((e) => e.message.includes('On-demand worktree watcher cap'));
+      expect(capWarnings).toHaveLength(1);
+
+      r1();
+      r1b();
+      r2();
+      r3();
+      r4();
+      r5();
+    });
+
+    it('falls back to polling on EMFILE/ENOSPC and logs once per watcher kind', async () => {
+      const ws1 = createTestWorkspace('ws-1', '/repo1');
+      const ws2 = createTestWorkspace('ws-2', '/repo2');
+      registry.addWorkspace(ws1);
+      registry.addWorkspace(ws2);
+      fs.setDir('/repo1/.chainglass/data');
+      fs.setDir('/repo2/.chainglass/data');
+
+      const adapter = new FakeWatcherAdapter('test');
+      service.registerAdapter(adapter);
+      await service.start();
+
+      const src1 = factory.findWatcherByPath('/repo1') as FakeFileWatcher;
+      const src2 = factory.findWatcherByPath('/repo2') as FakeFileWatcher;
+      const data1 = factory.findWatcherByPath('/repo1/.chainglass/data') as FakeFileWatcher;
+
+      const emfile = Object.assign(new Error('EMFILE: too many open files, watch'), {
+        code: 'EMFILE',
+      });
+
+      // Both source watchers hit EMFILE -> both fall back to polling, logged ONCE for 'source'
+      src1.simulateError(emfile);
+      src2.simulateError(emfile);
+      // Trailing error on already-replaced watcher is ignored
+      src1.simulateError(emfile);
+
+      expect(src1.isClosed()).toBe(true);
+      expect(src2.isClosed()).toBe(true);
+
+      // Replacement polling watchers were created with usePolling: true
+      const pollingSourceWatchers = factory.watchers.filter(
+        (w) => !w.isClosed() && w.options.usePolling === true
+      );
+      expect(pollingSourceWatchers).toHaveLength(2);
+
+      // Events from the replacement polling watcher still reach adapters
+      pollingSourceWatchers[0].simulateChange('/repo1/src/index.ts');
+      expect(adapter.calls).toHaveLength(1);
+
+      // Data watcher hitting ENOSPC falls back to polling and logs ONCE for 'data'
+      const enospc = Object.assign(new Error('ENOSPC: watch limit reached'), { code: 'ENOSPC' });
+      data1.simulateError(enospc);
+      expect(data1.isClosed()).toBe(true);
+
+      const sourceWarnings = logger
+        .getEntriesByLevel(LogLevel.WARN)
+        .filter((e) => e.message.includes('Native source watcher hit'));
+      const dataWarnings = logger
+        .getEntriesByLevel(LogLevel.WARN)
+        .filter((e) => e.message.includes('Native data watcher hit'));
+      expect(sourceWarnings).toHaveLength(1);
+      expect(dataWarnings).toHaveLength(1);
     });
   });
 });

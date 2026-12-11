@@ -12,12 +12,32 @@
 
 import type { IWatcherAdapter } from './watcher-adapter.interface.js';
 
+/** Configuration knobs for CentralWatcherService (lazy on-demand watching & fallback). */
+export interface CentralWatcherOptions {
+  /**
+   * Hard cap on concurrent on-demand (linked) worktree watchers.
+   * Least-recently-viewed on-demand worktrees are evicted when exceeded.
+   * @default 32
+   */
+  maxOnDemandWorktrees?: number;
+  /**
+   * Grace period (ms) before closing an on-demand worktree's watchers after its last viewer leaves.
+   * @default 60_000
+   */
+  releaseGraceMs?: number;
+  /**
+   * Poll interval (ms) when falling back to PollingFileWatcherAdapter after EMFILE/ENOSPC.
+   * @default 1_000
+   */
+  pollFallbackIntervalMs?: number;
+}
+
 /**
  * Interface for the central watcher service.
  *
- * Watches `<worktree>/.chainglass/data/` for every worktree across all
- * registered workspaces. Forwards ALL filesystem events to ALL registered
- * adapters. Adapters self-filter for relevance.
+ * Always watches each registered workspace's main worktree (data + source) plus the
+ * workspace registry file. Non-main (linked) worktrees are watched on demand via
+ * `acquireWorktree()` / `releaseWorktree()` with a grace period and a hard LRU cap.
  *
  * Lifecycle: construct → registerAdapter() → start() → [events flow] → stop()
  * Adapters can be registered before or after start() (AC2).
@@ -25,10 +45,7 @@ import type { IWatcherAdapter } from './watcher-adapter.interface.js';
  */
 export interface ICentralWatcherService {
   /**
-   * Start watching all worktree data directories.
-   *
-   * Creates one IFileWatcher per worktree plus one registry watcher.
-   * Discovers worktrees via workspace registry and git worktree resolver.
+   * Start watching registered workspaces' main worktrees plus the registry watcher.
    *
    * @throws Error if already watching (double-start prevention)
    */
@@ -37,8 +54,8 @@ export interface ICentralWatcherService {
   /**
    * Stop watching all directories and release watcher resources.
    *
-   * Closes all IFileWatcher instances but preserves registered adapters.
-   * Safe to call when not watching (no-op).
+   * Closes all IFileWatcher instances and cancels pending grace timers,
+   * while preserving registered adapters. Safe to call when not watching.
    */
   stop(): Promise<void>;
 
@@ -50,10 +67,8 @@ export interface ICentralWatcherService {
   isWatching(): boolean;
 
   /**
-   * Re-scan workspaces and update watchers.
-   *
-   * Diffs current watchers against current worktrees. Creates watchers
-   * for new worktrees, closes watchers for removed worktrees.
+   * Re-scan workspaces and update main-worktree watchers (and prune deleted on-demand worktrees).
+   * Does NOT start watchers for unviewed linked worktrees.
    */
   rescan(): Promise<void>;
 
@@ -66,4 +81,14 @@ export interface ICentralWatcherService {
    * @param adapter - The watcher adapter to register
    */
   registerAdapter(adapter: IWatcherAdapter): void;
+
+  /**
+   * Declare active viewer interest in a worktree. Starts data + source watchers on demand
+   * if the worktree is not already watched (main worktrees are always watched and count as
+   * no-op pins). Returns an idempotent release function.
+   *
+   * @param worktreePath - Absolute path to the worktree
+   * @param workspaceSlug - Workspace slug owning this worktree
+   */
+  acquireWorktree(worktreePath: string, workspaceSlug: string): Promise<() => void>;
 }

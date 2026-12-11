@@ -43,6 +43,7 @@ import {
   submitUserInput as submitUserInputAction,
   updateNodeConfig as updateNodeConfigAction,
 } from '../../../../app/actions/workflow-actions';
+import { useWatchWorktree } from '../../045-live-file-events/use-watch-worktree';
 import { WorkflowSSEConnector } from '../../074-workflow-execution/components/workflow-sse-connector';
 import { deriveButtonState } from '../../074-workflow-execution/execution-button-state';
 import { useWorkflowExecution } from '../../074-workflow-execution/hooks/use-workflow-execution';
@@ -81,6 +82,7 @@ export function WorkflowEditor({
   worktreePath,
   templateSource,
 }: WorkflowEditorProps) {
+  useWatchWorktree(worktreePath);
   const dndId = useId();
   const [graphStatus, setGraphStatus] = useState(initialStatus);
   const [isDragging, setIsDragging] = useState(false);

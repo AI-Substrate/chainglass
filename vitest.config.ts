@@ -66,13 +66,6 @@ export default defineConfig({
       'test/integration/workgraph/**',
       'test/contracts/workgraph-*.test.ts',
       'test/contracts/worknode-*.test.ts',
-      // Real fs.watch integration tests: macOS refuses new file watches when the machine runs many
-      // agent processes (EMFILE), so they fail for host reasons, not code. Skipped by Jordan's call
-      // 2026-12-09; re-enable after a reboot to re-check the watchers.
-      'test/integration/workflow/features/060/native-file-watcher.integration.test.ts',
-      'test/integration/workflow/features/023/central-watcher.integration.test.ts',
-      'test/integration/workflow/features/023/rescan-on-workspace-mutation.integration.test.ts',
-      'test/integration/web/recent-feed-live-updates.integration.test.ts',
     ],
     // Use jsdom for React component tests
     environmentMatchGlobs: [

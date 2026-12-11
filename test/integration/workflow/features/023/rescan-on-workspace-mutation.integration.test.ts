@@ -107,15 +107,17 @@ async function buildHarness(): Promise<Harness> {
   );
 
   // Wire-up mirroring start-central-notifications.ts
+  let rescanInvocations = 0;
+  const originalRescan = watcher.rescan.bind(watcher);
+  watcher.rescan = async () => {
+    rescanInvocations += 1;
+    await originalRescan();
+  };
   const unsubscribe = service.onMutation(() => {
     watcher.rescan().catch(() => {});
   });
 
-  // Track rescan invocations via a side channel: each rescan calls
-  // worktreeResolver.detectWorktrees() once per workspace. We can't directly
-  // count performRescan calls, but we can observe its observable side effect.
-  const rescanCallCount = (): number => fakeWorktreeResolver.detectWorktreesCalls.length;
-
+  const rescanCallCount = (): number => rescanInvocations;
   await watcher.start();
 
   return {
@@ -174,7 +176,7 @@ describe('integration: mutation events drive watcher rescans (Plan 084)', () => 
     h = undefined;
   });
 
-  it('AC-1: createWorktree triggers rescan; new worktree path is watched within ~1s', async () => {
+  it('AC-1: createWorktree triggers rescan without eagerly watching unviewed linked worktrees (on-demand acquire watches it)', async () => {
     h = await buildHarness();
     const workspacePath = join(h.tempDir, 'workspace1');
     await mkdir(join(workspacePath, '.chainglass', 'data'), { recursive: true });
@@ -190,7 +192,6 @@ describe('integration: mutation events drive watcher rescans (Plan 084)', () => 
       hasGit: true,
       worktrees: [],
     });
-    // Initial state: only the workspace itself
     h.fakeWorktreeResolver.setWorktrees(workspacePath, [
       {
         path: workspacePath,
@@ -202,9 +203,6 @@ describe('integration: mutation events drive watcher rescans (Plan 084)', () => 
       },
     ]);
 
-    // Simulate the post-create state: the new worktree dir exists on disk and
-    // detectWorktrees returns it. We pre-stage so the rescan after the emit
-    // sees the new worktree.
     const newWorktreePath = await stageWorktreeDir(h.tempDir, '001-feature-a');
     setupForCreateWorktree(h, workspacePath);
     h.fakeGitManager.setCreateResult('created', {
@@ -212,7 +210,6 @@ describe('integration: mutation events drive watcher rescans (Plan 084)', () => 
       branchName: '001-feature-a',
     });
 
-    // After the create, detectWorktrees should return both. We stage that here.
     h.fakeWorktreeResolver.setWorktrees(workspacePath, [
       {
         path: workspacePath,
@@ -232,32 +229,39 @@ describe('integration: mutation events drive watcher rescans (Plan 084)', () => 
       },
     ]);
 
-    // Act
+    const beforeRescans = h.rescanCallCount();
     const result = await h.service.createWorktree({
       workspaceSlug: ws.slug,
       requestedName: 'feature-a',
     });
     expect(result.status).toBe('created');
 
-    // Assert: within ~2s the new worktree path is registered as a data watcher
-    const watcher = h.watcher;
-    await waitFor(
-      () =>
-        Array.from(
-          (watcher as unknown as { dataWatchers: Map<string, unknown> }).dataWatchers.keys()
-        ).includes(newWorktreePath),
-      { label: `dataWatchers contains ${newWorktreePath}` }
-    );
+    const harness = h;
+    await waitFor(() => harness.rescanCallCount() > beforeRescans, {
+      label: 'createWorktree triggered rescan',
+    });
+    const dataKeys = () =>
+      Array.from(
+        (harness.watcher as unknown as { dataWatchers: Map<string, unknown> }).dataWatchers.keys()
+      );
+    await waitFor(() => dataKeys().includes(workspacePath), {
+      label: 'main workspace watched after rescan',
+    });
+    // Linked worktree is NOT eagerly watched until a viewer acquires it
+    expect(dataKeys()).not.toContain(newWorktreePath);
+
+    const release = await harness.watcher.acquireWorktree(newWorktreePath, ws.slug);
+    expect(dataKeys()).toContain(newWorktreePath);
+    release();
   });
 
-  it('AC-2: registering a workspace with pre-existing worktrees on disk → all watched', async () => {
+  it('AC-2: registering a workspace with pre-existing worktrees watches ONLY the main worktree eagerly', async () => {
     h = await buildHarness();
     const workspacePath = join(h.tempDir, 'workspace2');
     await mkdir(join(workspacePath, '.chainglass', 'data'), { recursive: true });
     const wt1 = await stageWorktreeDir(h.tempDir, 'workspace2-feat-a');
     const wt2 = await stageWorktreeDir(h.tempDir, 'workspace2-feat-b');
 
-    // Pre-configure the resolver with all three worktree paths
     h.fakeWorktreeResolver.setWorktrees(workspacePath, [
       {
         path: workspacePath,
@@ -285,23 +289,25 @@ describe('integration: mutation events drive watcher rescans (Plan 084)', () => 
       },
     ]);
 
-    // Act: register the workspace via WorkspaceService.add (the user-visible action)
     const result = await h.service.add('Workspace 2', workspacePath);
     expect(result.success).toBe(true);
 
-    // Assert: all three paths should be in dataWatchers within ~2s
     const watcher = h.watcher;
     await waitFor(
       () => {
         const keys = Array.from(
           (watcher as unknown as { dataWatchers: Map<string, unknown> }).dataWatchers.keys()
         );
-        return keys.includes(workspacePath) && keys.includes(wt1) && keys.includes(wt2);
+        return keys.includes(workspacePath);
       },
-      { label: 'all 3 paths watched' }
+      { label: 'main workspace path watched' }
     );
+    const keys = Array.from(
+      (watcher as unknown as { dataWatchers: Map<string, unknown> }).dataWatchers.keys()
+    );
+    expect(keys).not.toContain(wt1);
+    expect(keys).not.toContain(wt2);
   });
-
   it('AC-3 regression: registering 2nd, 3rd workspace in succession all activate watching', async () => {
     h = await buildHarness();
 
@@ -367,9 +373,14 @@ describe('integration: mutation events drive watcher rescans (Plan 084)', () => 
       },
     ]);
 
-    expect((await h.service.add('WS4', wsPath)).success).toBe(true);
+    const addRes = await h.service.add('WS4', wsPath);
+    expect(addRes.success).toBe(true);
+    const ws4Slug = addRes.workspace?.slug ?? '';
+    expect(ws4Slug).not.toBe('');
 
     const watcher = h.watcher;
+    // Acquire the linked worktree on demand (simulating a viewer) so its watcher is active
+    const releaseWt = await watcher.acquireWorktree(wtPath, ws4Slug);
     await waitFor(
       () => {
         const keys = Array.from(
@@ -377,10 +388,9 @@ describe('integration: mutation events drive watcher rescans (Plan 084)', () => 
         );
         return keys.includes(wtPath);
       },
-      { label: 'wtPath initially watched' }
+      { label: 'wtPath initially watched via on-demand acquire' }
     );
-
-    // Delete the worktree on disk and update the resolver to reflect the removal
+    releaseWt();
     await rm(wtPath, { recursive: true, force: true });
     h.fakeWorktreeResolver.setWorktrees(wsPath, [
       {
@@ -448,16 +458,20 @@ describe('integration: mutation events drive watcher rescans (Plan 084)', () => 
     await writeFile(tmpPath, JSON.stringify({ version: 1, workspaces: [ws.toJSON()] }, null, 2));
     await rename(tmpPath, h.registryPath);
 
-    // Wait for the parent-dir watcher to fire → filter → rescan.
-    // awaitWriteFinish has stabilityThreshold: 200ms; allow generous headroom.
+    // Wait for the parent-dir watcher to fire → filter → rescan → watch workspace6.
     const harness = h;
-    await waitFor(() => harness.rescanCallCount() > beforeRescans, {
-      timeoutMs: 3000,
-      intervalMs: 100,
-      label: 'rescan triggered by out-of-band registry write',
-    });
+    await waitFor(
+      () =>
+        Array.from(
+          (harness.watcher as unknown as { dataWatchers: Map<string, unknown> }).dataWatchers.keys()
+        ).includes(wsPath),
+      {
+        timeoutMs: 3000,
+        intervalMs: 100,
+        label: 'rescan triggered by out-of-band registry write',
+      }
+    );
   });
-
   it('coalescing: 5 rapid mutations result in fewer rescans than mutations', async () => {
     h = await buildHarness();
 

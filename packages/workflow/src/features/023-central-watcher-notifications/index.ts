@@ -7,7 +7,10 @@
 
 // Interfaces and types
 export type { WatcherEvent, IWatcherAdapter } from './watcher-adapter.interface.js';
-export type { ICentralWatcherService } from './central-watcher.interface.js';
+export type {
+  CentralWatcherOptions,
+  ICentralWatcherService,
+} from './central-watcher.interface.js';
 
 // Service implementation
 export { CentralWatcherService } from './central-watcher.service.js';

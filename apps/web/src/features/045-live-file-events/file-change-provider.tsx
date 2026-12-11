@@ -15,7 +15,7 @@ import { createContext, useContext, useMemo } from 'react';
 import { useChannelCallback } from '../../lib/sse';
 import { FileChangeHub } from './file-change-hub';
 import type { FileChange, FileChangeSSEMessage } from './file-change.types';
-
+import { useWatchWorktree } from './use-watch-worktree';
 const FileChangeHubContext = createContext<FileChangeHub | null>(null);
 
 /** SSE connection state exposed to consumers */
@@ -36,12 +36,13 @@ interface FileChangeProviderProps {
  * Mount inside BrowserClient — one per worktree view.
  */
 export function FileChangeProvider({ worktreePath, children }: FileChangeProviderProps) {
+  // Declare active viewer interest so linked worktrees are watched on demand while mounted.
+  useWatchWorktree(worktreePath);
+
   // New hub when worktreePath changes — the `worktreePath` dependency is intentional:
   // navigating to a different worktree must create a fresh hub with no stale subscriptions.
   // biome-ignore lint/correctness/useExhaustiveDependencies: worktreePath change = new hub by design
   const hub = useMemo(() => new FileChangeHub(), [worktreePath]);
-
-  // Subscribe to file-changes channel via multiplexed SSE (Plan 072)
   const { isConnected } = useChannelCallback(WorkspaceDomain.FileChanges, (msg) => {
     // Cast from MultiplexedSSEMessage to domain type (DYK #2: loose typing)
     const data = msg as unknown as FileChangeSSEMessage;

@@ -518,30 +518,35 @@ export function createProductionContainer(config?: IConfigService): DependencyCo
     useFactory: () => new FileWatcherFactory(),
   });
 
-  // Register CentralWatcherService with all 6 constructor dependencies
-  // Construction only — Phase 3 activates the watcher via startCentralNotificationSystem()
+  // Register CentralWatcherService as a singleton (closure-captured per container).
+  // Crucial: startCentralNotificationSystem(), attachMutationListener(), and the
+  // on-demand worktree watch API must all resolve the SAME started instance.
+  let centralWatcherInstance: ICentralWatcherService | null = null;
   childContainer.register<ICentralWatcherService>(WORKSPACE_DI_TOKENS.CENTRAL_WATCHER_SERVICE, {
     useFactory: (c) => {
-      const registry = c.resolve<IWorkspaceRegistryAdapter>(
-        WORKSPACE_DI_TOKENS.WORKSPACE_REGISTRY_ADAPTER
-      );
-      const worktreeResolver = c.resolve<IGitWorktreeResolver>(
-        WORKSPACE_DI_TOKENS.GIT_WORKTREE_RESOLVER
-      );
-      const fs = c.resolve<IFileSystem>(SHARED_DI_TOKENS.FILESYSTEM);
-      const fileWatcherFactory = c.resolve<IFileWatcherFactory>(
-        WORKSPACE_DI_TOKENS.FILE_WATCHER_FACTORY
-      );
-      const registryPath = path.join(os.homedir(), '.config', 'chainglass', 'workspaces.json');
-      const logger = c.resolve<ILogger>(DI_TOKENS.LOGGER);
-      return new CentralWatcherService(
-        registry,
-        worktreeResolver,
-        fs,
-        fileWatcherFactory,
-        registryPath,
-        logger
-      );
+      if (!centralWatcherInstance) {
+        const registry = c.resolve<IWorkspaceRegistryAdapter>(
+          WORKSPACE_DI_TOKENS.WORKSPACE_REGISTRY_ADAPTER
+        );
+        const worktreeResolver = c.resolve<IGitWorktreeResolver>(
+          WORKSPACE_DI_TOKENS.GIT_WORKTREE_RESOLVER
+        );
+        const fs = c.resolve<IFileSystem>(SHARED_DI_TOKENS.FILESYSTEM);
+        const fileWatcherFactory = c.resolve<IFileWatcherFactory>(
+          WORKSPACE_DI_TOKENS.FILE_WATCHER_FACTORY
+        );
+        const registryPath = path.join(os.homedir(), '.config', 'chainglass', 'workspaces.json');
+        const logger = c.resolve<ILogger>(DI_TOKENS.LOGGER);
+        centralWatcherInstance = new CentralWatcherService(
+          registry,
+          worktreeResolver,
+          fs,
+          fileWatcherFactory,
+          registryPath,
+          logger
+        );
+      }
+      return centralWatcherInstance;
     },
   });
 

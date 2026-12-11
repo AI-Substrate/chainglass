@@ -30,3 +30,4 @@ export {
 export type { SSEConnectionState } from './file-change-provider';
 export { useFileChanges } from './use-file-changes';
 export type { UseFileChangesOptions, UseFileChangesReturn } from './use-file-changes';
+export { useWatchWorktree, WORKTREE_WATCH_HEARTBEAT_MS } from './use-watch-worktree';

@@ -3,6 +3,7 @@
 import type { WorkUnitInput, WorkUnitOutput } from '@chainglass/positional-graph';
 import type { WorkUnitSummary } from '@chainglass/positional-graph';
 
+import { useWatchWorktree } from '@/features/045-live-file-events/use-watch-worktree';
 import { useAutoSave } from '@/features/_platform/hooks/use-auto-save';
 import { useCallback, useEffect, useState } from 'react';
 import { updateUnit } from '../../../../app/actions/workunit-actions';
@@ -84,6 +85,7 @@ export function WorkUnitEditor({
   returnWorktree,
   worktreePath,
 }: WorkUnitEditorProps) {
+  useWatchWorktree(worktreePath);
   const [inputItems, setInputItems] = useState<InputOutputItem[]>(() =>
     hydrateClientIds(initialInputs)
   );

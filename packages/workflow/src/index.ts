@@ -508,6 +508,7 @@ export { TemplateService } from './services/index.js';
 
 // Central watcher notification system (Plan 023)
 export type {
+  CentralWatcherOptions,
   WatcherEvent,
   IWatcherAdapter,
   ICentralWatcherService,

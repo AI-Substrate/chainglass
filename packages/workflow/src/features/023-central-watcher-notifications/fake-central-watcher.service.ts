@@ -28,9 +28,16 @@ export interface RegisterAdapterCall {
   timestamp: number;
 }
 
+/** Record of an acquireWorktree() call */
+export interface AcquireWorktreeCall {
+  worktreePath: string;
+  workspaceSlug: string;
+  released: boolean;
+  timestamp: number;
+}
+
 /**
  * Fake implementation of ICentralWatcherService for unit testing.
- *
  * Tracks all lifecycle calls and supports event simulation for testing
  * adapters without real file watchers.
  */
@@ -44,7 +51,8 @@ export class FakeCentralWatcherService implements ICentralWatcherService {
   /** All registerAdapter() calls, in order */
   public readonly registerAdapterCalls: RegisterAdapterCall[] = [];
 
-  /** Set to an Error to make start() reject */
+  /** All acquireWorktree() calls, in order */
+  public readonly acquireWorktreeCalls: AcquireWorktreeCall[] = [];
   public startError: Error | null = null;
 
   /** Set to an Error to make stop() reject */
@@ -89,6 +97,18 @@ export class FakeCentralWatcherService implements ICentralWatcherService {
     this.registerAdapterCalls.push({ adapter, timestamp: Date.now() });
   }
 
+  async acquireWorktree(worktreePath: string, workspaceSlug: string): Promise<() => void> {
+    const record: AcquireWorktreeCall = {
+      worktreePath,
+      workspaceSlug,
+      released: false,
+      timestamp: Date.now(),
+    };
+    this.acquireWorktreeCalls.push(record);
+    return () => {
+      record.released = true;
+    };
+  }
   /**
    * Simulate a filesystem event, dispatching to all registered adapters.
    *
