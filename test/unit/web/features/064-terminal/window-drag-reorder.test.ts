@@ -1,5 +1,7 @@
 import {
+  STRIP_AUTOSCROLL_EDGE_PX,
   type StripRect,
+  computeStripAutoScrollDelta,
   computeWindowDropTarget,
   resolveMoveTarget,
 } from '@/features/064-terminal/lib/window-drag-reorder';
@@ -80,6 +82,46 @@ describe('computeWindowDropTarget', () => {
       slotIndex: 4,
       indicator: { left: 34, top: 32, height: 28 },
     });
+  });
+
+  it('accounts for non-zero container scrollTop/scrollLeft so the indicator aligns with scrolled buttons', () => {
+    // Container viewport sits at y=20..92 (height 72) and is scrolled down by 64px.
+    // Row 0 is scrolled off above viewport (y=-38..-10), Row 2 is visible at y=26..54.
+    const rects = [rect(104, -38), rect(140, -38), rect(104, 26), rect(140, 26), rect(176, 26)];
+
+    // Pointer in the visible row between buttons 2 and 3 (x=138, y=40):
+    // top relative to scrolled content origin = (26 - 20) + 64 = 70.
+    expect(
+      computeWindowDropTarget(138, 40, rects, { left: 100, top: 20 }, { scrollTop: 64 })
+    ).toEqual({
+      slotIndex: 3,
+      indicator: { left: 38, top: 70, height: 28 },
+    });
+
+    // Pointer before button 2 on the visible row -> slot 2, top=70, left=104-2-100 = 2.
+    expect(
+      computeWindowDropTarget(110, 40, rects, { left: 100, top: 20 }, { scrollTop: 64 })
+    ).toEqual({
+      slotIndex: 2,
+      indicator: { left: 2, top: 70, height: 28 },
+    });
+  });
+});
+
+describe('computeStripAutoScrollDelta', () => {
+  const container = { top: 100, bottom: 172 };
+
+  it('returns 0 when pointer is comfortably inside the middle of the strip', () => {
+    expect(computeStripAutoScrollDelta(136, container)).toBe(0);
+    expect(computeStripAutoScrollDelta(100 + STRIP_AUTOSCROLL_EDGE_PX, container)).toBe(0);
+    expect(computeStripAutoScrollDelta(172 - STRIP_AUTOSCROLL_EDGE_PX, container)).toBe(0);
+  });
+
+  it('returns negative delta near/above the top edge and positive delta near/below the bottom edge', () => {
+    expect(computeStripAutoScrollDelta(102, container)).toBeLessThan(0);
+    expect(computeStripAutoScrollDelta(90, container)).toBeLessThan(0);
+    expect(computeStripAutoScrollDelta(170, container)).toBeGreaterThan(0);
+    expect(computeStripAutoScrollDelta(190, container)).toBeGreaterThan(0);
   });
 });
 

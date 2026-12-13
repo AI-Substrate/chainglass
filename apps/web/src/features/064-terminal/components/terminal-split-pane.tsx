@@ -31,7 +31,11 @@ export function TerminalSplitPane({ sessionName }: TerminalSplitPaneProps) {
   const { connectionStatus } = useTerminalSingleton();
   return (
     <div className="relative flex h-full flex-col">
-      <TerminalPaneHeader sessionName={sessionName} connectionStatus={connectionStatus} />
+      <TerminalPaneHeader
+        sessionName={sessionName}
+        connectionStatus={connectionStatus}
+        compactStrip
+      />
       <div className="flex-1 overflow-hidden min-h-0">
         <TerminalViewport id="inline-3rd" active />
       </div>

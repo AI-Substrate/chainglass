@@ -27,9 +27,20 @@ export interface WindowDropTarget {
 /** Movement in pixels before a pointer press turns into a window drag (keeps plain clicks crisp). */
 export const WINDOW_DRAG_THRESHOLD_PX = 5;
 
+/** Edge zone (in px) inside a scrollable strip where dragging nudges scrollTop. */
+export const STRIP_AUTOSCROLL_EDGE_PX = 14;
+
+/** Max scroll step (in px) per animation frame when dragging at the strip edge. */
+const STRIP_AUTOSCROLL_MAX_STEP_PX = 8;
+
 /** Fallback half-gap (in px) when a row has only one button and interior gap cannot be measured. */
 const DEFAULT_HALF_GAP_PX = 2;
 
+/** Scroll offset of the strip container when it is scrolled (`scrollTop` / `scrollLeft`). */
+export interface StripScrollOffset {
+  scrollLeft?: number;
+  scrollTop?: number;
+}
 interface StripRow {
   startIndex: number;
   endIndex: number;
@@ -81,9 +92,13 @@ export function computeWindowDropTarget(
   clientX: number,
   clientY: number,
   rects: readonly StripRect[],
-  containerRect: Pick<StripRect, 'left' | 'top'>
+  containerRect: Pick<StripRect, 'left' | 'top'>,
+  scrollOffset?: StripScrollOffset
 ): WindowDropTarget | null {
   if (rects.length === 0) return null;
+
+  const scrollLeft = scrollOffset?.scrollLeft ?? 0;
+  const scrollTop = scrollOffset?.scrollTop ?? 0;
 
   const rows = groupIntoRows(rects);
   const halfGap = measureHalfGap(rects, rows);
@@ -109,8 +124,8 @@ export function computeWindowDropTarget(
     return {
       slotIndex: bestRow.startIndex,
       indicator: {
-        left: first.left - halfGap - containerRect.left,
-        top: first.top - containerRect.top,
+        left: first.left - halfGap - containerRect.left + scrollLeft,
+        top: first.top - containerRect.top + scrollTop,
         height: first.height,
       },
     };
@@ -126,8 +141,8 @@ export function computeWindowDropTarget(
       return {
         slotIndex: i + 1,
         indicator: {
-          left: (leftRect.right + rightRect.left) / 2 - containerRect.left,
-          top: top - containerRect.top,
+          left: (leftRect.right + rightRect.left) / 2 - containerRect.left + scrollLeft,
+          top: top - containerRect.top + scrollTop,
           height: bottom - top,
         },
       };
@@ -138,11 +153,38 @@ export function computeWindowDropTarget(
   return {
     slotIndex: bestRow.endIndex + 1,
     indicator: {
-      left: last.right + halfGap - containerRect.left,
-      top: last.top - containerRect.top,
+      left: last.right + halfGap - containerRect.left + scrollLeft,
+      top: last.top - containerRect.top + scrollTop,
       height: last.height,
     },
   };
+}
+
+/**
+ * Computes the vertical scroll delta (px per frame) when dragging near the top or bottom edge
+ * of a vertically scrollable window strip. Returns `0` when the pointer is outside the edge zones.
+ */
+export function computeStripAutoScrollDelta(
+  clientY: number,
+  containerRect: Pick<StripRect, 'top' | 'bottom'>
+): number {
+  const topDist = clientY - containerRect.top;
+  if (topDist < STRIP_AUTOSCROLL_EDGE_PX) {
+    const ratio = Math.min(
+      1,
+      Math.max(0.25, (STRIP_AUTOSCROLL_EDGE_PX - topDist) / STRIP_AUTOSCROLL_EDGE_PX)
+    );
+    return -Math.round(STRIP_AUTOSCROLL_MAX_STEP_PX * ratio);
+  }
+  const bottomDist = containerRect.bottom - clientY;
+  if (bottomDist < STRIP_AUTOSCROLL_EDGE_PX) {
+    const ratio = Math.min(
+      1,
+      Math.max(0.25, (STRIP_AUTOSCROLL_EDGE_PX - bottomDist) / STRIP_AUTOSCROLL_EDGE_PX)
+    );
+    return Math.round(STRIP_AUTOSCROLL_MAX_STEP_PX * ratio);
+  }
+  return 0;
 }
 
 /**

@@ -62,6 +62,7 @@ import { CHILD_BUSY_FRACTION, formatIdle } from '../lib/window-activity';
 import {
   type DropIndicatorGeometry,
   WINDOW_DRAG_THRESHOLD_PX,
+  computeStripAutoScrollDelta,
   computeWindowDropTarget,
   resolveMoveTarget,
 } from '../lib/window-drag-reorder';
@@ -84,6 +85,11 @@ export interface TerminalPaneHeaderProps {
   connectionStatus: ConnectionStatus;
   /** Optional close handler — when provided, renders the X button (overlay). */
   onClose?: () => void;
+  /**
+   * Cap the window strip to ~2 rows and scroll vertically inside it (used in inline split panes
+   * where horizontal space is shared with a file viewer or scratchpad).
+   */
+  compactStrip?: boolean;
 }
 
 /**
@@ -102,6 +108,7 @@ export function TerminalPaneHeader({
   sessionName,
   connectionStatus,
   onClose,
+  compactStrip = false,
 }: TerminalPaneHeaderProps) {
   // Plan 092 tk-0105: the real sender comes off the singleton context, not
   // down through props. Both hosts already render inside the provider, so
@@ -208,6 +215,8 @@ export function TerminalPaneHeader({
   windowsRef.current = windows;
   const moveWindowRef = useRef(moveWindow);
   moveWindowRef.current = moveWindow;
+  const compactStripRef = useRef(compactStrip);
+  compactStripRef.current = compactStrip;
   const dragSessionRef = useRef<{
     sourceKey: string;
     sourceId: string;
@@ -215,6 +224,8 @@ export function TerminalPaneHeader({
     pointerId: number;
     startX: number;
     startY: number;
+    lastX: number;
+    lastY: number;
     active: boolean;
     cancelled: boolean;
     slotIndex: number | null;
@@ -222,11 +233,63 @@ export function TerminalPaneHeader({
   const suppressNextClickRef = useRef(false);
   const suppressClickTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const dragCleanupRef = useRef<(() => void) | null>(null);
+  const autoScrollRafRef = useRef<number | null>(null);
   const [dragVisual, setDragVisual] = useState<{
     sourceKey: string;
     slotIndex: number;
     indicator: DropIndicatorGeometry;
   } | null>(null);
+
+  // Keep the active window button visible inside the scrollable window strip (split mode)
+  // without ever scrolling the page or terminal viewport.
+  const activeWindowIndex = windows.findIndex((w) => w.active);
+  const activeWindow = activeWindowIndex >= 0 ? windows[activeWindowIndex] : null;
+  const activeWindowKey = activeWindow ? `${activeWindow.id}:${activeWindow.index}` : null;
+  const activeWindowKeyRef = useRef(activeWindowKey);
+  activeWindowKeyRef.current = activeWindowKey;
+
+  const scrollActiveWindowIntoStrip = useCallback(() => {
+    if (!compactStripRef.current) return;
+    if (dragSessionRef.current?.active) return;
+    const key = activeWindowKeyRef.current;
+    const strip = stripRef.current;
+    if (!key || !strip) return;
+    const button = windowButtonRefs.current.get(key);
+    if (!button) return;
+    const stripRect = strip.getBoundingClientRect();
+    const itemEl = button.parentElement ?? button;
+    const itemRect = itemEl.getBoundingClientRect();
+    if (stripRect.height <= 0 || itemRect.height <= 0) return;
+    // Reserve 6px top/bottom clearance matching py-1.5 so the top-right badge is never clipped.
+    const pad = 6;
+    const maxScroll = Math.max(0, strip.scrollHeight - strip.clientHeight);
+    const clamp = (next: number) =>
+      maxScroll > 0 ? Math.min(maxScroll, Math.max(0, next)) : Math.max(0, next);
+    if (itemRect.top - pad < stripRect.top) {
+      strip.scrollTop = clamp(strip.scrollTop + (itemRect.top - pad - stripRect.top));
+    } else if (itemRect.bottom + pad > stripRect.bottom) {
+      strip.scrollTop = clamp(strip.scrollTop + (itemRect.bottom + pad - stripRect.bottom));
+    }
+  }, []);
+
+  // Scroll active window into view on mount, active-window switch, or reorder moving it.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: activeWindowKey and activeWindowIndex trigger re-alignment when selection or order changes
+  useLayoutEffect(() => {
+    scrollActiveWindowIntoStrip();
+  }, [compactStrip, activeWindowKey, activeWindowIndex, scrollActiveWindowIntoStrip]);
+
+  // Re-align active window when the scrollable strip resizes (e.g. split pane width change
+  // reflowing button rows).
+  useEffect(() => {
+    if (!compactStrip) return;
+    const strip = stripRef.current;
+    if (!strip || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      scrollActiveWindowIntoStrip();
+    });
+    observer.observe(strip);
+    return () => observer.disconnect();
+  }, [compactStrip, scrollActiveWindowIntoStrip]);
 
   const armClickSuppression = useCallback(() => {
     suppressNextClickRef.current = true;
@@ -253,6 +316,13 @@ export function TerminalPaneHeader({
   );
   // Attach window-level listeners only while a pointer press on a window button is tracked.
   const attachDragListeners = useCallback(() => {
+    const stopAutoScroll = () => {
+      if (autoScrollRafRef.current !== null) {
+        cancelAnimationFrame(autoScrollRafRef.current);
+        autoScrollRafRef.current = null;
+      }
+    };
+
     const updateDropTarget = (clientX: number, clientY: number) => {
       const drag = dragSessionRef.current;
       const stripEl = stripRef.current;
@@ -268,7 +338,8 @@ export function TerminalPaneHeader({
         clientX,
         clientY,
         rects,
-        stripEl.getBoundingClientRect()
+        stripEl.getBoundingClientRect(),
+        { scrollLeft: stripEl.scrollLeft, scrollTop: stripEl.scrollTop }
       );
       if (!target) {
         drag.slotIndex = null;
@@ -283,7 +354,41 @@ export function TerminalPaneHeader({
       });
     };
 
+    const stepAutoScroll = () => {
+      autoScrollRafRef.current = null;
+      const drag = dragSessionRef.current;
+      const stripEl = stripRef.current;
+      if (!drag || !drag.active || drag.cancelled || !stripEl || !compactStripRef.current) return;
+      const delta = computeStripAutoScrollDelta(drag.lastY, stripEl.getBoundingClientRect());
+      if (delta === 0) return;
+      const prev = stripEl.scrollTop;
+      const maxScroll = Math.max(0, stripEl.scrollHeight - stripEl.clientHeight);
+      const next = prev + delta;
+      stripEl.scrollTop =
+        maxScroll > 0 ? Math.min(maxScroll, Math.max(0, next)) : Math.max(0, next);
+      if (stripEl.scrollTop !== prev) {
+        updateDropTarget(drag.lastX, drag.lastY);
+        autoScrollRafRef.current = requestAnimationFrame(stepAutoScroll);
+      }
+    };
+
+    const ensureAutoScroll = () => {
+      if (!compactStripRef.current) return;
+      const drag = dragSessionRef.current;
+      const stripEl = stripRef.current;
+      if (!drag || !drag.active || drag.cancelled || !stripEl) return;
+      const delta = computeStripAutoScrollDelta(drag.lastY, stripEl.getBoundingClientRect());
+      if (delta === 0) {
+        stopAutoScroll();
+        return;
+      }
+      if (autoScrollRafRef.current === null && typeof requestAnimationFrame !== 'undefined') {
+        autoScrollRafRef.current = requestAnimationFrame(stepAutoScroll);
+      }
+    };
+
     const cleanup = () => {
+      stopAutoScroll();
       window.removeEventListener('pointermove', onPointerMove, true);
       window.removeEventListener('pointerup', onPointerUp, true);
       window.removeEventListener('pointercancel', onPointerCancel, true);
@@ -294,6 +399,8 @@ export function TerminalPaneHeader({
     const onPointerMove = (event: PointerEvent) => {
       const drag = dragSessionRef.current;
       if (!drag || drag.cancelled || event.pointerId !== drag.pointerId) return;
+      drag.lastX = event.clientX;
+      drag.lastY = event.clientY;
       if (!drag.active) {
         if (
           Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) <
@@ -305,6 +412,7 @@ export function TerminalPaneHeader({
       }
       event.preventDefault();
       updateDropTarget(event.clientX, event.clientY);
+      ensureAutoScroll();
     };
 
     const onPointerUp = (event: PointerEvent) => {
@@ -370,6 +478,8 @@ export function TerminalPaneHeader({
         pointerId: event.pointerId,
         startX: event.clientX,
         startY: event.clientY,
+        lastX: event.clientX,
+        lastY: event.clientY,
         active: false,
         cancelled: false,
         slotIndex: null,
@@ -424,7 +534,11 @@ export function TerminalPaneHeader({
           <nav
             ref={stripRef}
             aria-label="tmux windows"
-            className="relative flex min-w-0 flex-1 flex-wrap items-center gap-1"
+            className={`relative flex min-w-0 flex-1 flex-wrap items-center gap-1 ${
+              compactStrip
+                ? '-my-1.5 max-h-[72px] overflow-y-auto overflow-x-hidden px-1 py-1.5'
+                : ''
+            }`}
           >
             {/* Wraps rather than clips: a busy session (unasphere had 30+) pushed the
                 later windows off the edge with no way to reach them. */}

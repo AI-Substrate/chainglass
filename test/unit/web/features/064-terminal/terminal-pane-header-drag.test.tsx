@@ -210,4 +210,53 @@ describe('TerminalPaneHeader window strip drag-to-reorder', () => {
 
     expect(moveWindowMock).not.toHaveBeenCalled();
   });
+
+  it('computes indicator top with non-zero strip scrollTop and drops on the right slot', () => {
+    const result = render(
+      <TooltipProvider>
+        <TerminalPaneHeader sessionName="worktree-a" connectionStatus="connected" compactStrip />
+      </TooltipProvider>
+    );
+    try {
+      const nav = screen.getByRole('navigation', { name: 'tmux windows' });
+      nav.scrollTop = 48;
+      vi.spyOn(nav, 'getBoundingClientRect').mockReturnValue(makeDomRect(100, 20, 200, 72));
+
+      // Simulate row 0 scrolled partially above viewport and row 1 visible inside nav.
+      const btn0 = screen.getByRole('button', { name: /Window 0: alpha/ });
+      const btn1 = screen.getByRole('button', { name: /Window 59: beta/ });
+      const btn2 = screen.getByRole('button', { name: /Window 86: gamma/ });
+      vi.spyOn(btn0, 'getBoundingClientRect').mockReturnValue(makeDomRect(104, -22));
+      vi.spyOn(btn1, 'getBoundingClientRect').mockReturnValue(makeDomRect(104, 26));
+      vi.spyOn(btn2, 'getBoundingClientRect').mockReturnValue(makeDomRect(140, 26));
+
+      fireEvent.pointerDown(btn1, {
+        button: 0,
+        pointerId: 1,
+        pointerType: 'mouse',
+        clientX: 120,
+        clientY: 40,
+      });
+      // Drag past btn2's midpoint -> slot 3, indicator top = (26 - 20) + scrollTop(48) = 54px.
+      fireEvent.pointerMove(window, { pointerId: 1, clientX: 165, clientY: 40 });
+
+      const indicator = document.querySelector(
+        '[data-window-drop-indicator]'
+      ) as HTMLElement | null;
+      expect(indicator).not.toBeNull();
+      expect(indicator?.dataset.dropSlot).toBe('3');
+      expect(indicator?.style.top).toBe('54px');
+
+      fireEvent.pointerUp(window, { pointerId: 1, clientX: 165, clientY: 40 });
+      expect(moveWindowMock).toHaveBeenCalledWith({
+        sourceId: '@2',
+        sourceIndex: 59,
+        targetId: '@3',
+        targetIndex: 86,
+        position: 'after',
+      });
+    } finally {
+      result.unmount();
+    }
+  });
 });
