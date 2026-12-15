@@ -1204,7 +1204,7 @@ describe('CentralWatcherService', () => {
       r5();
     });
 
-    it('falls back to polling on EMFILE/ENOSPC and logs once per watcher kind', async () => {
+    it('on EMFILE/ENOSPC: source watchers are dropped (no polling), data watchers poll; logs once per kind', async () => {
       const ws1 = createTestWorkspace('ws-1', '/repo1');
       const ws2 = createTestWorkspace('ws-2', '/repo2');
       registry.addWorkspace(ws1);
@@ -1224,29 +1224,27 @@ describe('CentralWatcherService', () => {
         code: 'EMFILE',
       });
 
-      // Both source watchers hit EMFILE -> both fall back to polling, logged ONCE for 'source'
+      // Both source watchers hit EMFILE -> closed and NOT replaced by polling (a recursive
+      // stat-walk of whole repos pinned prod at ~350% CPU), logged ONCE for 'source'.
       src1.simulateError(emfile);
       src2.simulateError(emfile);
-      // Trailing error on already-replaced watcher is ignored
+      // Trailing error on an already-dropped watcher is ignored
       src1.simulateError(emfile);
 
       expect(src1.isClosed()).toBe(true);
       expect(src2.isClosed()).toBe(true);
+      expect(
+        factory.watchers.filter((w) => !w.isClosed() && w.options.usePolling === true)
+      ).toHaveLength(0);
 
-      // Replacement polling watchers were created with usePolling: true
-      const pollingSourceWatchers = factory.watchers.filter(
-        (w) => !w.isClosed() && w.options.usePolling === true
-      );
-      expect(pollingSourceWatchers).toHaveLength(2);
-
-      // Events from the replacement polling watcher still reach adapters
-      pollingSourceWatchers[0].simulateChange('/repo1/src/index.ts');
-      expect(adapter.calls).toHaveLength(1);
-
-      // Data watcher hitting ENOSPC falls back to polling and logs ONCE for 'data'
+      // Data watcher hitting ENOSPC still falls back to polling (small folder) and logs ONCE for 'data'
       const enospc = Object.assign(new Error('ENOSPC: watch limit reached'), { code: 'ENOSPC' });
       data1.simulateError(enospc);
       expect(data1.isClosed()).toBe(true);
+      const pollingDataWatchers = factory.watchers.filter(
+        (w) => !w.isClosed() && w.options.usePolling === true
+      );
+      expect(pollingDataWatchers).toHaveLength(1);
 
       const sourceWarnings = logger
         .getEntriesByLevel(LogLevel.WARN)

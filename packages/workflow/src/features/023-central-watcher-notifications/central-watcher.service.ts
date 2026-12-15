@@ -568,15 +568,12 @@ export class CentralWatcherService implements ICentralWatcherService {
         const err = pathOrError instanceof Error ? pathOrError : new Error(String(pathOrError));
         const limitCode = isResourceLimitError(err);
         if (!usePolling && limitCode) {
+          // No polling fallback for SOURCE trees: a recursive stat-walk of whole repos every
+          // second pinned the prod server at ~350% CPU (2026-12-15). Log once and go without live
+          // source events for this worktree; data and registry watchers still fall back.
           this.logResourceLimitOnce('source', limitCode);
           this.sourceWatchers.delete(worktreePath);
           void watcher.close().catch(() => undefined);
-          if (
-            this.watching &&
-            (this.mainWorktrees.has(worktreePath) || this.onDemandWorktrees.has(worktreePath))
-          ) {
-            this.createSourceWatcherForWorktree(worktreePath, workspaceSlug, true);
-          }
           return;
         }
         this.logError(`Source watcher error for ${worktreePath}`, err);
@@ -587,8 +584,8 @@ export class CentralWatcherService implements ICentralWatcherService {
       this.sourceWatchers.delete(worktreePath);
       const limitCode = isResourceLimitError(err);
       if (!usePolling && limitCode) {
+        // See the error handler above: no polling fallback for source trees.
         this.logResourceLimitOnce('source', limitCode);
-        this.createSourceWatcherForWorktree(worktreePath, workspaceSlug, true);
         return;
       }
       this.logError(`Failed to create source watcher for ${worktreePath}`, err);
