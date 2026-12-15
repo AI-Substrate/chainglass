@@ -753,12 +753,16 @@ export function TerminalPaneHeader({
                     >
                       <span
                         aria-hidden="true"
-                        className="h-2.5 w-2.5 shrink-0 rounded-sm"
-                        style={{ backgroundColor: AGENT_MARK[option.kind].color }}
+                        className={`h-2.5 w-2.5 shrink-0 rounded-sm ${option.kind ? '' : 'border border-muted-foreground/60 bg-muted'}`}
+                        style={
+                          option.kind
+                            ? { backgroundColor: AGENT_MARK[option.kind].color }
+                            : undefined
+                        }
                       />
                       <span className="whitespace-nowrap font-medium">{option.label}</span>
                       <code className="ml-auto truncate text-[11px] text-muted-foreground">
-                        {option.command}
+                        {option.description}
                       </code>
                     </button>
                   );
@@ -971,8 +975,14 @@ export function TerminalPaneHeader({
               New {newAgent ? NEW_WINDOW_AGENTS[newAgent].label : ''} window
             </DialogTitle>
             <DialogDescription>
-              Opens a tmux window in this worktree and runs{' '}
-              <code>{newAgent ? NEW_WINDOW_AGENTS[newAgent].command : ''}</code>.
+              {newAgent && NEW_WINDOW_AGENTS[newAgent].harness ? (
+                <>
+                  Spawns a pij seat in this worktree via{' '}
+                  <code>pij-rs spawn --harness {NEW_WINDOW_AGENTS[newAgent].harness}</code>.
+                </>
+              ) : (
+                'Opens a plain shell tmux window in this worktree.'
+              )}
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleCreateWindow} className="space-y-4">
@@ -983,7 +993,11 @@ export function TerminalPaneHeader({
               <input
                 id="terminal-new-window-name"
                 value={newName}
-                placeholder="Blank: named after its pij seat"
+                placeholder={
+                  newAgent && NEW_WINDOW_AGENTS[newAgent].harness === null
+                    ? 'Blank: default shell name'
+                    : 'Blank: named after its pij seat'
+                }
                 onChange={(event) => {
                   setNewName(event.target.value);
                   setNewNameError(null);

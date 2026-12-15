@@ -22,7 +22,7 @@ export function createCommandExecutor(timeoutMs: number = COMMAND_TIMEOUT_MS): C
         command,
         args,
         { encoding: 'utf8', timeout: timeoutMs, maxBuffer: MAX_OUTPUT_BYTES },
-        (error, stdout) => {
+        (error, stdout, stderr) => {
           if (!error) {
             resolve(stdout);
             return;
@@ -32,7 +32,18 @@ export function createCommandExecutor(timeoutMs: number = COMMAND_TIMEOUT_MS): C
           const timedOut =
             error.killed === true && error.code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER';
           const name = args[0] ? `${command} ${args[0]}` : command;
-          reject(timedOut ? new Error(`${name} timed out after ${timeoutMs}ms`) : error);
+          if (timedOut) {
+            reject(new Error(`${name} timed out after ${timeoutMs}ms`));
+            return;
+          }
+          const withOutput: Error & { stdout?: string; stderr?: string } = error;
+          if (stdout && !withOutput.stdout) {
+            withOutput.stdout = stdout;
+          }
+          if (stderr && !withOutput.stderr) {
+            withOutput.stderr = stderr;
+          }
+          reject(error);
         }
       );
     });

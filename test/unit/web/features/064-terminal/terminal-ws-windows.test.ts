@@ -25,12 +25,14 @@ class FakeWebSocket extends EventEmitter {
 /** `execCommand` records synchronously and answers like tmux; the server sees an async runner. */
 async function createHarness(
   execCommand = vi.fn((_command: string, _args: string[]) => ''),
-  sessionName = 'terminal-session'
+  sessionName = 'terminal-session',
+  options: { pijRsBin?: string | null } = {}
 ) {
   const spawner = createFakePtySpawner();
   const server = createTerminalServer({
     execCommand: async (command, args) => execCommand(command, args),
     spawnPty: spawner.spawn,
+    pijRsBin: options.pijRsBin === undefined ? '/usr/local/bin/pij-rs' : options.pijRsBin,
   });
   const socket = new FakeWebSocket();
   await server.handleConnection(
@@ -156,63 +158,186 @@ describe('terminal WebSocket window controls', () => {
     });
   });
 
-  it('opens a named window in the worktree, types the fixed agent command, and returns the list', async () => {
-    const { socket, execCommand, pty } = await createHarness();
-    execCommand
-      .mockReturnValueOnce('@40\n') // new-window -P prints the id
-      .mockReturnValueOnce('') // send-keys command
-      .mockReturnValueOnce('') // send-keys Enter
-      .mockReturnValueOnce('@40\t9\t1\tplanner\n');
+  it.each([
+    ['claude', 'claude'],
+    ['codex', 'codex'],
+    ['copilot', 'copilot'],
+    ['omp', 'omp'],
+  ] as const)(
+    'spawns %s through pij-rs with exact argv, selects the returned pane window, and refreshes the list',
+    async (agentKey, expectedHarness) => {
+      const { socket, execCommand, pty } = await createHarness();
+      execCommand
+        .mockReturnValueOnce(
+          JSON.stringify({
+            ok: true,
+            command: 'pij spawn',
+            v: 2,
+            data: { id: 'pij-test-otter', harness: expectedHarness, pane: '%42', bound: true },
+          })
+        )
+        .mockReturnValueOnce('terminal-session\t@40\n') // display-message -t %42
+        .mockReturnValueOnce('') // select-window
+        .mockReturnValueOnce('@40\t9\t1\tplanner\n');
 
-    await socket.simulateMessage({ type: 'new-window', agent: 'claude', name: 'planner' });
+      await socket.simulateMessage({ type: 'new-window', agent: agentKey, name: 'planner' });
 
-    expect(execCommand.mock.calls.slice(0, 3)).toEqual([
-      [
-        'tmux',
+      expect(execCommand.mock.calls.slice(0, 3)).toEqual([
         [
-          'new-window',
-          '-P',
-          '-F',
-          '#{window_id}',
-          '-t',
-          '=terminal-session:',
-          '-n',
-          'planner',
-          '-c',
-          process.cwd(),
+          '/usr/local/bin/pij-rs',
+          [
+            'spawn',
+            '--harness',
+            expectedHarness,
+            '--cwd',
+            process.cwd(),
+            '--session',
+            'terminal-session',
+            '--json',
+            '--name',
+            'planner',
+            '--trust-folder',
+          ],
         ],
-      ],
-      ['tmux', ['send-keys', '-t', '@40', '-l', 'claude --dangerously-skip-permissions']],
-      ['tmux', ['send-keys', '-t', '@40', 'Enter']],
-    ]);
-    expect(JSON.parse(socket.sent[0]).windows[0]).toMatchObject({ id: '@40', active: true });
-    expect(pty.writeCalls).toEqual([]);
-  });
+        ['tmux', ['display-message', '-p', '-t', '%42', '#{session_name}\t#{window_id}']],
+        ['tmux', ['select-window', '-t', '=terminal-session:@40']],
+      ]);
+      expect(JSON.parse(socket.sent[0]).windows[0]).toMatchObject({ id: '@40', active: true });
+      expect(pty.writeCalls).toEqual([]);
+    }
+  );
 
-  it('leaves a blank-named window unnamed so pij can name it after its seat', async () => {
+  it('omits --name when the window name is blank so pij-rs names the window after its seat', async () => {
     const { socket, execCommand } = await createHarness();
-    execCommand.mockReturnValueOnce('@41\n').mockReturnValue('');
+    execCommand
+      .mockReturnValueOnce(
+        JSON.stringify({ ok: true, data: { id: 'pij-test-otter', pane: '%41', bound: true } })
+      )
+      .mockReturnValueOnce('terminal-session\t@41\n')
+      .mockReturnValueOnce('')
+      .mockReturnValueOnce('@41\t1\t1\tpij-test-otter\n');
 
     await socket.simulateMessage({ type: 'new-window', agent: 'omp', name: '  ' });
 
     expect(execCommand.mock.calls[0]).toEqual([
-      'tmux',
-      ['new-window', '-P', '-F', '#{window_id}', '-t', '=terminal-session:', '-c', process.cwd()],
+      '/usr/local/bin/pij-rs',
+      [
+        'spawn',
+        '--harness',
+        'omp',
+        '--cwd',
+        process.cwd(),
+        '--session',
+        'terminal-session',
+        '--json',
+        '--trust-folder',
+      ],
     ]);
-    expect(execCommand.mock.calls[1]).toEqual(['tmux', ['send-keys', '-t', '@41', '-l', 'omp']]);
+  });
+
+  it('opens a plain Shell window via tmux new-window without typing any command', async () => {
+    const { socket, execCommand, pty } = await createHarness(undefined, 'terminal-session', {
+      pijRsBin: null,
+    });
+    execCommand
+      .mockReturnValueOnce('@55\n') // tmux new-window -P
+      .mockReturnValueOnce('@55\t2\t1\tshell-dev\n'); // list-windows
+
+    await socket.simulateMessage({ type: 'new-window', agent: 'shell', name: 'shell-dev' });
+
+    expect(execCommand.mock.calls[0]).toEqual([
+      'tmux',
+      [
+        'new-window',
+        '-P',
+        '-F',
+        '#{window_id}',
+        '-t',
+        '=terminal-session:',
+        '-n',
+        'shell-dev',
+        '-c',
+        process.cwd(),
+      ],
+    ]);
+    // Must NOT invoke send-keys or pij-rs.
+    expect(execCommand.mock.calls.some(([, args]) => args[0] === 'send-keys')).toBe(false);
+    expect(JSON.parse(socket.sent[0]).windows[0]).toMatchObject({
+      id: '@55',
+      name: 'shell-dev',
+      active: true,
+    });
+    expect(pty.writeCalls).toEqual([]);
+  });
+
+  it('reports a clear error when pij-rs is unavailable while keeping Shell working', async () => {
+    const { socket, execCommand } = await createHarness(undefined, 'terminal-session', {
+      pijRsBin: null,
+    });
+    await socket.simulateMessage({ type: 'new-window', agent: 'codex', name: '' });
+    expect(execCommand).not.toHaveBeenCalled();
+    expect(JSON.parse(socket.sent[0])).toEqual({
+      type: 'windows',
+      windows: [],
+      error: 'pij-rs is unavailable on this server (only plain Shell windows can be opened)',
+    });
+  });
+
+  it('surfaces pij-rs spawn non-zero exit / JSON error envelope / timeout / invalid JSON cleanly', async () => {
+    // 1. Non-zero exit carrying pij-rs v2 error JSON on stdout
+    const h1 = await createHarness();
+    h1.execCommand.mockImplementationOnce(() => {
+      const err = new Error('Command failed') as Error & { stdout?: string };
+      err.stdout = JSON.stringify({
+        ok: false,
+        command: 'pij spawn',
+        v: 2,
+        meta: 'daemon unreachable',
+        error: 'daemon',
+      });
+      throw err;
+    });
+    await h1.socket.simulateMessage({ type: 'new-window', agent: 'codex', name: '' });
+    expect(JSON.parse(h1.socket.sent[0])).toEqual({
+      type: 'windows',
+      windows: [],
+      error: 'Failed to spawn Codex: daemon unreachable',
+    });
+
+    // 2. Timeout error
+    const h2 = await createHarness();
+    h2.execCommand.mockImplementationOnce(() => {
+      throw new Error('/usr/local/bin/pij-rs spawn timed out after 45000ms');
+    });
+    await h2.socket.simulateMessage({ type: 'new-window', agent: 'claude', name: '' });
+    expect(JSON.parse(h2.socket.sent[0])).toEqual({
+      type: 'windows',
+      windows: [],
+      error: 'Failed to spawn Claude Code: /usr/local/bin/pij-rs spawn timed out after 45000ms',
+    });
+
+    // 3. Invalid JSON on stdout
+    const h3 = await createHarness();
+    h3.execCommand.mockReturnValueOnce('not-json-at-all');
+    await h3.socket.simulateMessage({ type: 'new-window', agent: 'copilot', name: '' });
+    expect(JSON.parse(h3.socket.sent[0])).toEqual({
+      type: 'windows',
+      windows: [],
+      error: 'pij-rs spawn (Copilot CLI) returned invalid JSON',
+    });
   });
 
   it.each([
     [{ agent: 'rm -rf /', name: 'x' }, 'Unknown agent'],
     [{ agent: 'toString', name: 'x' }, 'Unknown agent'],
+    [{ agent: 'pi', name: 'x' }, 'Unknown agent'],
     [{ agent: 'omp', name: '-t other' }, 'Invalid window name'],
-  ])('refuses %o without touching tmux', async (payload, error) => {
+  ])('refuses %o without touching tmux or pij-rs', async (payload, error) => {
     const { socket, execCommand } = await createHarness();
     await socket.simulateMessage({ type: 'new-window', ...payload });
     expect(execCommand).not.toHaveBeenCalled();
     expect(JSON.parse(socket.sent[0])).toEqual({ type: 'windows', windows: [], error });
   });
-
   it.each([undefined, null, 7, '', '7', 'other:@12', '@12;kill-server'])(
     'rejects malformed ID %s without invoking tmux or writing shell input',
     async (windowId) => {

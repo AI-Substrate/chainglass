@@ -29,6 +29,7 @@ import type {
 } from '../types';
 import { createCommandExecutor } from './exec-command';
 import { isProcessAlive, isTmuxClient, reapStalePtys, recordPid, removePid } from './pty-registry';
+import { resolvePijRsBin } from './resolve-pij-rs-bin';
 import { currentWindowPaneCwds, resolveTerminalPaths } from './resolve-terminal-paths';
 import { sendPromptKeys } from './send-prompt-keys';
 import {
@@ -81,6 +82,10 @@ export interface TerminalServerDeps {
   sampleExec?: CommandExecutor;
   /** The pij seat roster, joined to windows by pane. Optional; without it no window has a seat. */
   readSeats?: () => Promise<PaneSeat[]>;
+  /** Resolved absolute path to `pij-rs` for spawning agent windows (null = agents unavailable). */
+  pijRsBin?: string | null;
+  /** Command runner for `pij-rs spawn` (uses a longer timeout than tmux control calls). */
+  spawnExec?: CommandExecutor;
 }
 
 export interface TerminalServer {
@@ -95,7 +100,9 @@ export function createTerminalServer(deps: TerminalServerDeps): TerminalServer {
     deps.execCommand,
     deps.spawnPty,
     deps.sampleExec,
-    deps.readSeats
+    deps.readSeats,
+    deps.pijRsBin,
+    deps.spawnExec
   );
   const activePtys = new Set<PtyProcess>();
   // FX001-1: idempotent-teardown bookkeeping. `disposedPtys` guards double-dispose
@@ -625,6 +632,15 @@ if (isDirectRun) {
   const rs = createRsClient({ addr: pijRsAddr(), stateDir: pijRsStateDir(), fetch });
 
   const execCommand = createCommandExecutor();
+  // `pij-rs spawn --trust-folder` waits up to its default 30s `--wait-seconds` to answer folder
+  // trust prompts and bind the seat; bound the child at 45s so `pij-rs` reports its own timeout.
+  const spawnExec = createCommandExecutor(45_000);
+  const pijRsBin = await resolvePijRsBin();
+  console.log(
+    pijRsBin
+      ? `[terminal] Resolved pij-rs binary: ${pijRsBin}`
+      : '[terminal] pij-rs binary not found; agent window spawning disabled (Shell only)'
+  );
 
   const spawnPty: PtySpawner = (command, args, options) => {
     return pty.spawn(command, args, {
@@ -640,6 +656,8 @@ if (isDirectRun) {
     execCommand,
     spawnPty,
     sampleExec: execCommand,
+    pijRsBin,
+    spawnExec,
     // `/v1/cards`, not `/v1/seats`: only the state cards carry each seat's context use, with the
     // same pane and pid. Seats are local to this machine's tmux, as cards are.
     readSeats: async () =>

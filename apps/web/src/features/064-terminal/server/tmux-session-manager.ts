@@ -109,6 +109,8 @@ export class TmuxSessionManager {
     | { at: number; table: Promise<{ table: ProcessTable; seconds: number }> }
     | undefined;
   private readonly readSeats: (() => Promise<PaneSeat[]>) | undefined;
+  private readonly pijRsBin: string | null | undefined;
+  private readonly spawnExec: CommandExecutor | undefined;
   private seats: { at: number; seats: Promise<PaneSeat[]> } | undefined;
   /** Per session: the latest `list-windows` read, shared while in flight and for the TTL after. */
   private readonly windowLists = new Map<
@@ -120,14 +122,17 @@ export class TmuxSessionManager {
     exec: CommandExecutor,
     spawnPty: PtySpawner,
     sampleExec?: CommandExecutor,
-    readSeats?: () => Promise<PaneSeat[]>
+    readSeats?: () => Promise<PaneSeat[]>,
+    pijRsBin?: string | null,
+    spawnExec?: CommandExecutor
   ) {
     this.exec = exec;
     this.spawnPty = spawnPty;
     this.sampleExec = sampleExec;
     this.readSeats = readSeats;
+    this.pijRsBin = pijRsBin;
+    this.spawnExec = spawnExec;
   }
-
   /** Check if tmux is installed and accessible */
   async isTmuxAvailable(): Promise<boolean> {
     try {
@@ -628,10 +633,12 @@ export class TmuxSessionManager {
   }
 
   /**
-   * Open a named window in the attached session, start `agent` in it, and select it (tmux's
-   * new-window selects by default). The agent is typed into the window's own shell rather than
-   * run as the window's process, so the user's shell profile loads (PATH for `~/.local/bin/omp`)
-   * and the window survives the agent exiting.
+   * Open a new window in the attached session:
+   * - Agent entries (`claude`, `codex`, `copilot`, `omp`) launch via `pij-rs spawn` with an argv
+   *   array (no shell interpolation) and `--trust-folder` (which is mutually exclusive with
+   *   `--no-wait` in `pij-rs` because `pij-rs` watches for and answers the folder-trust prompt
+   *   while waiting for the seat to bind), then ensure the spawned pane's window is selected.
+   * - Plain `shell` keeps the direct `tmux new-window` path and types nothing.
    */
   async newWindow(
     sessionName: string,
@@ -641,26 +648,85 @@ export class TmuxSessionManager {
   ): Promise<TerminalWindow[]> {
     if (!this.validateSessionName(sessionName)) throw new Error('Invalid session name');
     if (!isNewWindowAgent(agent)) throw new Error('Unknown agent');
-    // A blank name leaves the window unnamed: tmux shows the running program until pij renames
-    // it after the seat (a few seconds after the harness starts). pij leaves user-set names alone.
-    const named = name.trim().length > 0;
-    if (named && !isValidWindowName(name)) throw new Error('Invalid window name');
-    const windowId = (
-      await this.exec('tmux', [
-        'new-window',
-        '-P',
-        '-F',
-        '#{window_id}',
-        '-t',
-        `=${sessionName}:`,
-        ...(named ? ['-n', name] : []),
-        '-c',
-        cwd,
-      ])
-    ).trim();
-    if (!/^@\d+$/.test(windowId)) throw new Error('tmux did not report the new window');
-    await this.exec('tmux', ['send-keys', '-t', windowId, '-l', NEW_WINDOW_AGENTS[agent].command]);
-    await this.exec('tmux', ['send-keys', '-t', windowId, 'Enter']);
+    const entry = NEW_WINDOW_AGENTS[agent];
+    const trimmedName = typeof name === 'string' ? name.trim() : '';
+    const named = trimmedName.length > 0;
+    if (named && !isValidWindowName(trimmedName)) throw new Error('Invalid window name');
+
+    if (entry.harness === null) {
+      const windowId = (
+        await this.exec('tmux', [
+          'new-window',
+          '-P',
+          '-F',
+          '#{window_id}',
+          '-t',
+          `=${sessionName}:`,
+          ...(named ? ['-n', trimmedName] : []),
+          '-c',
+          cwd,
+        ])
+      ).trim();
+      if (!/^@\d+$/.test(windowId)) throw new Error('tmux did not report the new window');
+      return this.listWindows(sessionName, true);
+    }
+
+    const pijBin = this.pijRsBin;
+    if (!pijBin) {
+      throw new Error(
+        'pij-rs is unavailable on this server (only plain Shell windows can be opened)'
+      );
+    }
+
+    const spawnArgs = [
+      'spawn',
+      '--harness',
+      entry.harness,
+      '--cwd',
+      cwd,
+      '--session',
+      sessionName,
+      '--json',
+      ...(named ? ['--name', trimmedName] : []),
+      '--trust-folder',
+    ];
+    const runSpawn = this.spawnExec ?? this.exec;
+    let stdout: string;
+    try {
+      stdout = await runSpawn(pijBin, spawnArgs);
+    } catch (error) {
+      throw new Error(formatSpawnError(entry.label, error));
+    }
+
+    const spawned = parsePijSpawnJson(stdout);
+    if (!spawned) {
+      throw new Error(`pij-rs spawn (${entry.label}) returned invalid JSON`);
+    }
+    if (!spawned.ok) {
+      throw new Error(`Failed to spawn ${entry.label}: ${spawned.error}`);
+    }
+    if (spawned.pane && /^%\d+$/.test(spawned.pane)) {
+      // Ensure the newly spawned window is selected in the attached session so the user sees it.
+      // Check the pane belongs to this session before selecting.
+      try {
+        const targetWindow = (
+          await this.exec('tmux', [
+            'display-message',
+            '-p',
+            '-t',
+            spawned.pane,
+            '#{session_name}\t#{window_id}',
+          ])
+        ).trim();
+        const [paneSession, paneWindowId] = targetWindow.split('\t');
+        if (paneSession === sessionName && paneWindowId && /^@\d+$/.test(paneWindowId)) {
+          await this.exec('tmux', ['select-window', '-t', `=${sessionName}:${paneWindowId}`]);
+        }
+      } catch {
+        // Non-fatal: the seat was spawned and will still appear in the refreshed window list.
+      }
+    }
+
     return this.listWindows(sessionName, true);
   }
 
@@ -750,4 +816,75 @@ function jobRates(
       return { pid: job, rate: used / elapsed };
     })
     .sort((a, b) => b.rate - a.rate);
+}
+
+/** Subset of `pij-rs spawn --json` output needed by the terminal sidecar. */
+export type PijSpawnResult =
+  | { ok: true; id: string; pane: string | null }
+  | { ok: false; error: string };
+
+/**
+ * Parse the JSON payload printed by `pij-rs spawn --json`.
+ * Accepts both the v2 envelope (`{ ok: true, data: { id, pane } }` / `{ ok: false, meta, error }`)
+ * and a flat `{ id, pane }` object. Returns `null` when stdout is not a valid JSON object of
+ * either shape.
+ */
+export function parsePijSpawnJson(stdout: string): PijSpawnResult | null {
+  const trimmed = stdout.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const record = parsed as Record<string, unknown>;
+
+    if (record.ok === false) {
+      const detail =
+        (typeof record.meta === 'string' && record.meta.trim()) ||
+        (typeof record.error === 'string' && record.error.trim()) ||
+        'pij-rs spawn failed';
+      return { ok: false, error: detail };
+    }
+
+    const payload =
+      record.data && typeof record.data === 'object' && !Array.isArray(record.data)
+        ? (record.data as Record<string, unknown>)
+        : record;
+
+    if (typeof payload.id !== 'string' || payload.id.trim().length === 0) return null;
+    const pane =
+      typeof payload.pane === 'string' && payload.pane.trim().length > 0
+        ? payload.pane.trim()
+        : null;
+    return { ok: true, id: payload.id.trim(), pane };
+  } catch {
+    return null;
+  }
+}
+
+/** Turn an execFile error from `pij-rs spawn` into a concise user-facing message for the toast. */
+function formatSpawnError(label: string, error: unknown): string {
+  if (error && typeof error === 'object') {
+    const err = error as { stdout?: unknown; stderr?: unknown; message?: unknown };
+    // pij-rs --json writes `{ ok: false, meta: "..." }` to stdout even on non-zero exit.
+    if (typeof err.stdout === 'string' && err.stdout.trim().length > 0) {
+      const parsed = parsePijSpawnJson(err.stdout);
+      if (parsed && !parsed.ok) {
+        return `Failed to spawn ${label}: ${parsed.error}`;
+      }
+    }
+    if (typeof err.stderr === 'string' && err.stderr.trim().length > 0) {
+      const detail = err.stderr
+        .trim()
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0)
+        .slice(0, 2)
+        .join(' — ');
+      return `Failed to spawn ${label}: ${detail}`;
+    }
+    if (typeof err.message === 'string' && err.message.trim().length > 0) {
+      return `Failed to spawn ${label}: ${err.message.trim()}`;
+    }
+  }
+  return `Failed to spawn ${label}`;
 }
